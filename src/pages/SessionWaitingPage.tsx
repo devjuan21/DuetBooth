@@ -1,0 +1,364 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  Check,
+  Copy,
+  Share2,
+  XCircle,
+  RefreshCw,
+  AlertCircle,
+  UserCheck,
+  Clock,
+  FolderHeart,
+} from 'lucide-react';
+import { Navbar } from '../components/Navbar';
+import { Footer } from '../components/Footer';
+import { CREATOR_STEPS, StepTracker } from '../components/StepTracker';
+import { useToast } from '../components/ToastProvider';
+import { CollageResultView } from '../components/CollageResultView';
+import { usePhotoboothSession } from '../hooks/usePhotoboothSession';
+import { cancelPhotoboothSession } from '../services/photoboothService';
+import { getTemplateById } from '../templates/photoboothTemplates';
+
+export function SessionWaitingPage() {
+  const { token } = useParams<{ token: string }>();
+  const { showToast } = useToast();
+  const {
+    loading,
+    errorCode,
+    errorMessage,
+    session,
+    participants,
+    photos,
+    result,
+    callerRole,
+    signedUrls,
+    connectionState,
+    peerOnline,
+    invitationOpened,
+    peerDisconnected,
+    refresh,
+  } = usePhotoboothSession(token);
+
+  const [copied, setCopied] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  const creator = participants.find((p) => p.participant_role === 'creator');
+  const guest = participants.find((p) => p.participant_role === 'guest');
+  const bothSubmitted =
+    creator?.status === 'submitted' && guest?.status === 'submitted';
+
+  const guestJoinedNotifiedRef = useRef(false);
+  const readyNotifiedRef = useRef(false);
+
+  useEffect(() => {
+    if (guest && !guestJoinedNotifiedRef.current && !bothSubmitted) {
+      guestJoinedNotifiedRef.current = true;
+      showToast(`${guest.display_name} has joined!`, 'success');
+    }
+  }, [guest, bothSubmitted, showToast]);
+
+  useEffect(() => {
+    if (bothSubmitted && !readyNotifiedRef.current) {
+      readyNotifiedRef.current = true;
+      showToast('Your collaborative photobooth is ready!', 'success');
+    }
+  }, [bothSubmitted, showToast]);
+
+  const invitationUrl = token ? `${window.location.origin}/join/${token}` : '';
+
+  const handleCopy = async () => {
+    if (!invitationUrl) return;
+    await navigator.clipboard.writeText(invitationUrl);
+    setCopied(true);
+    showToast('Invitation link copied!', 'success');
+    window.setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleShare = async () => {
+    if (!invitationUrl || !session) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `${session.creator_name} invited you to DuetBooth`,
+          text: `Take ${session.photo_count} photobooth pictures with me on DuetBooth.`,
+          url: invitationUrl,
+        });
+        return;
+      } catch {
+        // Fallback to copy
+      }
+    }
+    await handleCopy();
+  };
+
+  const handleCancel = async () => {
+    if (!token) return;
+    setCancelling(true);
+    try {
+      await cancelPhotoboothSession(token);
+      showToast('Invitation cancelled.', 'info');
+      await refresh();
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-dvh bg-[var(--color-linen)]">
+        <Navbar variant="waiting" />
+        <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3">
+          <RefreshCw className="h-6 w-6 animate-spin text-[var(--color-ink)]" />
+          <p className="text-sm text-[var(--color-ink-muted)]">
+            Loading photobooth session…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (errorCode || !session) {
+    return (
+      <div className="min-h-dvh bg-[var(--color-linen)]">
+        <Navbar variant="full" />
+        <div className="mx-auto max-w-lg px-4 py-20 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-[var(--color-ink)]" />
+          <h1 className="mt-4 font-serif text-3xl text-[var(--color-ink)]">
+            Session Unavailable
+          </h1>
+          <p className="mt-2 text-base text-[var(--color-ink-muted)]">
+            {errorMessage || 'We could not find this photobooth session.'}
+          </p>
+          <Link
+            to="/create"
+            className="mt-6 inline-flex h-11 items-center rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)]"
+          >
+            Create a New Photobooth
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (bothSubmitted) {
+    return (
+      <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
+        <Navbar variant="result" />
+        <StepTracker
+          steps={CREATOR_STEPS}
+          currentStepId="result"
+          hint="Download or share your collaborative strip"
+        />
+        <div className="flex-1">
+          <CollageResultView
+            session={session}
+            participants={participants}
+            photos={photos}
+            result={result}
+            signedUrls={signedUrls}
+          />
+        </div>
+        <Footer />
+      </div>
+    );
+  }
+
+  const template = getTemplateById(session.template_id);
+  const creatorPhotos = photos.filter((p) => p.participant_id === creator?.id);
+  const guestPhotos = photos.filter((p) => p.participant_id === guest?.id);
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
+      <Navbar variant="waiting" />
+      <StepTracker
+        steps={CREATOR_STEPS}
+        currentStepId="invite"
+        hint={
+          guest
+            ? `Waiting for ${guest.display_name} to submit their photos`
+            : 'Share the link below to invite your friend'
+        }
+      />
+
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-10 sm:px-6 lg:px-8">
+        {/* Live Sync Indicator */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-hairline)] pb-4">
+          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                connectionState === 'connected' ? 'bg-emerald-600' : 'bg-amber-500'
+              }`}
+            />
+            <span>
+              {connectionState === 'connected'
+                ? 'Live Sync Active'
+                : 'Reconnecting…'}
+            </span>
+          </div>
+          <span className="font-mono text-xs text-[var(--color-ink-muted)]">
+            {template.name} · {session.photo_count} Frames Each
+          </span>
+        </div>
+
+        <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
+          {/* Invitation & Waiting Room Card */}
+          <div className="border border-[var(--color-hairline)] bg-white/80 p-6 sm:p-8">
+            <h1 className="font-serif text-3xl text-[var(--color-ink)] sm:text-4xl">
+              {guest ? 'Waiting Room' : 'Invite Your Friend'}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
+              {guest
+                ? `${guest.display_name} is in the booth. As soon as they submit their ${session.photo_count} frames, your combined strip will appear automatically.`
+                : `Your ${session.photo_count} frames are saved. Send this private invitation link to your friend—this page updates automatically.`}
+            </p>
+
+            {/* Invitation Link Box */}
+            <div className="mt-6">
+              <label
+                htmlFor="invite-url"
+                className="mb-1.5 block font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]"
+              >
+                Private Invitation Link
+              </label>
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <input
+                  id="invite-url"
+                  type="text"
+                  readOnly
+                  value={invitationUrl}
+                  onClick={(e) => e.currentTarget.select()}
+                  className="h-11 flex-1 border border-[var(--color-hairline)] bg-[var(--color-linen)] px-3 font-mono text-xs text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+                >
+                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{copied ? 'Copied' : 'Copy Link'}</span>
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleShare()}
+                  className="inline-flex h-10 items-center gap-2 rounded-full border border-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
+                >
+                  <Share2 className="h-4 w-4" />
+                  Share Invitation
+                </button>
+
+                {callerRole === 'creator' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancel()}
+                    disabled={cancelling}
+                    className="inline-flex h-10 items-center gap-1.5 px-3 text-sm text-[var(--color-ink-muted)] hover:text-red-700 disabled:opacity-50"
+                  >
+                    <XCircle className="h-4 w-4" />
+                    {cancelling ? 'Cancelling…' : 'Cancel Invitation'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Participants Status Comparison */}
+            <div className="mt-8 border-t border-[var(--color-hairline)] pt-6">
+              <h2 className="font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
+                Participants &amp; Progress
+              </h2>
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)]/60 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-[var(--color-ink)]">
+                      {creator?.display_name ?? session.creator_name}
+                    </span>
+                    <span className="font-mono text-xs text-emerald-700">
+                      {creatorPhotos.length}/{session.photo_count} photos
+                    </span>
+                  </div>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
+                    <UserCheck className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>Submitted</span>
+                  </p>
+                </div>
+
+                <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)]/60 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-[var(--color-ink)]">
+                      {guest ? guest.display_name : 'Invited Friend'}
+                    </span>
+                    <span className="font-mono text-xs text-[var(--color-ink-muted)]">
+                      {guestPhotos.length}/{session.photo_count} photos
+                    </span>
+                  </div>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>
+                      {!guest
+                        ? invitationOpened
+                          ? 'Link opened — joining…'
+                          : 'Not joined yet'
+                        : peerOnline
+                        ? guest.status === 'camera_ready' || guest.status === 'capturing'
+                          ? 'Taking pictures now'
+                          : 'Online in booth'
+                        : peerDisconnected
+                        ? 'Disconnected — waiting'
+                        : 'Joined — preparing camera'}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center justify-between border-t border-[var(--color-hairline)] pt-4 text-xs text-[var(--color-ink-muted)]">
+                <span>You can safely close or return later via My Photobooths.</span>
+                <Link
+                  to="/my-photobooths"
+                  className="inline-flex items-center gap-1 font-medium text-[var(--color-ink)] hover:underline"
+                >
+                  <FolderHeart className="h-3.5 w-3.5" />
+                  <span>My Photobooths</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Creator's Submitted Frames Preview */}
+          <div className="border border-[var(--color-hairline)] bg-white/60 p-6">
+            <h2 className="font-serif text-2xl text-[var(--color-ink)]">
+              Your Submitted Frames
+            </h2>
+            <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
+              Safely stored — refreshing will not lose these photos.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              {creatorPhotos.map((photo) => {
+                const url = signedUrls[photo.photo_url];
+                return (
+                  <div
+                    key={photo.id}
+                    className="aspect-[4/3] overflow-hidden border border-[var(--color-hairline)] bg-[var(--color-stone-warm)]"
+                  >
+                    {url && (
+                      <img
+                        src={url}
+                        alt={`Your frame ${photo.photo_order}`}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <Footer />
+    </div>
+  );
+}

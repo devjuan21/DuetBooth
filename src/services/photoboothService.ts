@@ -1,0 +1,286 @@
+import { ensureAnonymousAuth, supabase } from '../lib/supabase';
+import {
+  getParticipantSecret,
+  saveParticipantSecret,
+  saveSessionToHistory,
+} from '../lib/sessionStorage';
+import type {
+  ParticipantRole,
+  ParticipantStatus,
+  PhotoCount,
+  PhotoboothSession,
+  SessionStatePayload,
+  SessionStatus,
+  TemplateId,
+} from '../types/photobooth';
+
+const MEDIA_BUCKET = 'photobooth-media';
+
+function requireSupabase() {
+  if (!supabase) {
+    throw new Error(
+      'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env file.'
+    );
+  }
+  return supabase;
+}
+
+export async function createPhotoboothSession(
+  creatorName: string,
+  templateId: TemplateId,
+  photoCount: PhotoCount
+): Promise<{ session: PhotoboothSession; participantId: string }> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('create_photobooth_session', {
+    p_creator_name: creatorName.trim(),
+    p_template_id: templateId,
+    p_photo_count: photoCount,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const session = data.session as PhotoboothSession;
+  const secret = data.participant_secret as string;
+  const participantId = data.participant.id as string;
+
+  saveParticipantSecret(session.invitation_token, secret);
+  saveSessionToHistory({
+    invitationToken: session.invitation_token,
+    role: 'creator',
+    displayName: creatorName.trim(),
+    templateId,
+    photoCount,
+    createdAt: session.created_at,
+  });
+
+  return { session, participantId };
+}
+
+export type SessionLookupResult =
+  | { ok: true; data: SessionStatePayload }
+  | { ok: false; code: 'NOT_FOUND' | 'EXPIRED' | 'CANCELLED' | 'SESSION_FULL'; message: string };
+
+export async function fetchSessionByToken(
+  invitationToken: string
+): Promise<SessionLookupResult> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const secret = getParticipantSecret(invitationToken);
+
+  const { data, error } = await client.rpc('get_session_by_token', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (data?.error) {
+    const code = data.error as 'NOT_FOUND' | 'EXPIRED' | 'CANCELLED' | 'SESSION_FULL';
+    const messages: Record<typeof code, string> = {
+      NOT_FOUND: 'This photobooth invitation link does not exist or has been removed.',
+      EXPIRED: 'This photobooth invitation has expired.',
+      CANCELLED: 'The host cancelled this photobooth session.',
+      SESSION_FULL: 'This two-person photobooth session already has both participants.',
+    };
+    return { ok: false, code, message: messages[code] };
+  }
+
+  return { ok: true, data: data as SessionStatePayload };
+}
+
+export async function joinPhotoboothSession(
+  invitationToken: string,
+  guestName: string
+): Promise<{ session: PhotoboothSession; participantId: string }> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const { data, error } = await client.rpc('join_photobooth_session', {
+    p_invitation_token: invitationToken,
+    p_guest_name: guestName.trim(),
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (data?.error) {
+    throw new Error(
+      data.error === 'SESSION_FULL'
+        ? 'This session already has two participants.'
+        : 'Unable to join this photobooth session.'
+    );
+  }
+
+  const session = data.session as PhotoboothSession;
+  saveParticipantSecret(invitationToken, data.participant_secret as string);
+  saveSessionToHistory({
+    invitationToken: session.invitation_token,
+    role: 'guest',
+    displayName: guestName.trim(),
+    templateId: session.template_id,
+    photoCount: session.photo_count,
+    createdAt: session.created_at,
+  });
+
+  return { session, participantId: data.participant.id as string };
+}
+
+export async function updateParticipantStatus(
+  invitationToken: string,
+  status: ParticipantStatus,
+  sessionStatus?: SessionStatus
+): Promise<void> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) return;
+
+  const { error } = await client.rpc('update_participant_status', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_status: status,
+    p_session_status: sessionStatus ?? null,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function uploadAndSubmitPhotos(
+  sessionId: string,
+  invitationToken: string,
+  role: ParticipantRole,
+  blobs: Blob[]
+): Promise<{ bothSubmitted: boolean }> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Missing participant authorization for this session.');
+  }
+
+  const uploadedPaths = await Promise.all(
+    blobs.map(async (blob, index) => {
+      const order = index + 1;
+      const path = `sessions/${sessionId}/${role}/${order}-${Date.now()}.jpg`;
+      const { error: uploadError } = await client.storage
+        .from(MEDIA_BUCKET)
+        .upload(path, blob, {
+          contentType: 'image/jpeg',
+          upsert: true,
+        });
+
+      if (uploadError) {
+        throw new Error(`Failed to upload photo ${order}: ${uploadError.message}`);
+      }
+      return path;
+    })
+  );
+
+  const { data, error } = await client.rpc('submit_participant_photos', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_photo_paths: uploadedPaths,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (data?.error) {
+    throw new Error(
+      data.error === 'ALREADY_SUBMITTED'
+        ? 'Your photos have already been submitted for this session.'
+        : `Submission error: ${data.error}`
+    );
+  }
+
+  return { bothSubmitted: Boolean(data?.both_submitted) };
+}
+
+export async function getSignedMediaUrls(paths: string[]): Promise<Record<string, string>> {
+  const client = requireSupabase();
+  if (paths.length === 0) return {};
+
+  const { data, error } = await client.storage
+    .from(MEDIA_BUCKET)
+    .createSignedUrls(paths, 3600);
+
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to sign media URLs');
+  }
+
+  const urlMap: Record<string, string> = {};
+  for (const item of data) {
+    if (item.path && item.signedUrl) {
+      urlMap[item.path] = item.signedUrl;
+    }
+  }
+  return urlMap;
+}
+
+export async function uploadAndSaveCollage(
+  sessionId: string,
+  invitationToken: string,
+  templateId: TemplateId,
+  collageBlob: Blob
+): Promise<string> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Missing participant authorization.');
+  }
+
+  const path = `sessions/${sessionId}/result/collage-${Date.now()}.png`;
+  const { error: uploadError } = await client.storage
+    .from(MEDIA_BUCKET)
+    .upload(path, collageBlob, {
+      contentType: 'image/png',
+      upsert: true,
+    });
+
+  if (uploadError) {
+    throw new Error(`Failed to upload collage: ${uploadError.message}`);
+  }
+
+  const { data, error } = await client.rpc('save_photobooth_result', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_final_image_path: path,
+    p_template_id: templateId,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data?.result?.final_image_url as string) || path;
+}
+
+export async function cancelPhotoboothSession(invitationToken: string): Promise<void> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Only the session creator can cancel this invitation.');
+  }
+
+  const { error } = await client.rpc('cancel_photobooth_session', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
