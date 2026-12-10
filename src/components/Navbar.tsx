@@ -118,51 +118,62 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
           <span className="font-serif text-2xl tracking-tight">DuetBooth</span>
         </Link>
 
-        {/* Context-Aware Desktop Navigation */}
+        {/* Context-Aware Navigation & Single Theme Toggle */}
         {variant === 'full' && (
-          <nav
-            className="hidden items-center gap-6 md:flex"
-            aria-label="Primary navigation"
-          >
-            <Link to="/" className={navLinkClass(isActive('/'))}>
-              <Home className="h-3.5 w-3.5" />
-              <span>Home</span>
-            </Link>
-            <Link to="/join" className={navLinkClass(isActive('/join'))}>
-              <Link2 className="h-3.5 w-3.5" />
-              <span>Join a Session</span>
-            </Link>
-            <Link
-              to="/my-photobooths"
-              className={navLinkClass(isActive('/my-photobooths'))}
+          <div className="flex items-center gap-2.5 md:gap-6">
+            <nav
+              className="hidden items-center gap-6 md:flex"
+              aria-label="Primary navigation"
             >
-              <FolderHeart className="h-3.5 w-3.5" />
-              <span>My Photobooths</span>
-            </Link>
-            <a
-              href="/#how-it-works"
-              onClick={(e) => {
-                if (location.pathname === '/') {
-                  e.preventDefault();
-                  document
-                    .getElementById('how-it-works')
-                    ?.scrollIntoView({ behavior: 'smooth' });
-                }
-              }}
-              className={navLinkClass(location.hash === '#how-it-works')}
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>How It Works</span>
-            </a>
-            <Link
-              to="/create"
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
-            >
-              <Camera className="h-3.5 w-3.5" />
-              <span>Create Photobooth</span>
-            </Link>
+              <Link to="/" className={navLinkClass(isActive('/'))}>
+                <Home className="h-3.5 w-3.5" />
+                <span>Home</span>
+              </Link>
+              <Link to="/join" className={navLinkClass(isActive('/join'))}>
+                <Link2 className="h-3.5 w-3.5" />
+                <span>Join a Session</span>
+              </Link>
+              <Link
+                to="/my-photobooths"
+                className={navLinkClass(isActive('/my-photobooths'))}
+              >
+                <FolderHeart className="h-3.5 w-3.5" />
+                <span>My Photobooths</span>
+              </Link>
+              <a
+                href="/#how-it-works"
+                onClick={(e) => {
+                  if (location.pathname === '/') {
+                    e.preventDefault();
+                    document
+                      .getElementById('how-it-works')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  }
+                }}
+                className={navLinkClass(location.hash === '#how-it-works')}
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>How It Works</span>
+              </a>
+              <Link
+                to="/create"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>Create Photobooth</span>
+              </Link>
+            </nav>
             <ThemeToggle />
-          </nav>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] md:hidden"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         )}
 
         {variant === 'setup' && (
@@ -201,67 +212,78 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
         )}
 
         {variant === 'waiting' && (
-          <nav
-            className="hidden items-center gap-5 md:flex"
-            aria-label="Session navigation"
-          >
-            <Link
-              to="/my-photobooths"
-              className={navLinkClass(isActive('/my-photobooths'))}
+          <div className="flex items-center gap-2.5 md:gap-5">
+            <nav
+              className="hidden items-center gap-5 md:flex"
+              aria-label="Session navigation"
             >
-              <FolderHeart className="h-3.5 w-3.5" />
-              <span>My Photobooths</span>
-            </Link>
-            <Link
-              to="/create"
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-ink)] px-4 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Create New</span>
-            </Link>
+              <Link
+                to="/my-photobooths"
+                className={navLinkClass(isActive('/my-photobooths'))}
+              >
+                <FolderHeart className="h-3.5 w-3.5" />
+                <span>My Photobooths</span>
+              </Link>
+              <Link
+                to="/create"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-ink)] px-4 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create New</span>
+              </Link>
+            </nav>
             <ThemeToggle />
-          </nav>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] md:hidden"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         )}
 
         {variant === 'result' && (
-          <nav
-            className="hidden items-center gap-5 md:flex"
-            aria-label="Result navigation"
-          >
-            <Link
-              to="/my-photobooths"
-              className={navLinkClass(isActive('/my-photobooths'))}
+          <div className="flex items-center gap-2.5 md:gap-5">
+            <nav
+              className="hidden items-center gap-5 md:flex"
+              aria-label="Result navigation"
             >
-              <FolderHeart className="h-3.5 w-3.5" />
-              <span>My Photobooths</span>
-            </Link>
-            <Link
-              to="/create"
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Create Another Photobooth</span>
-            </Link>
+              <Link
+                to="/my-photobooths"
+                className={navLinkClass(isActive('/my-photobooths'))}
+              >
+                <FolderHeart className="h-3.5 w-3.5" />
+                <span>My Photobooths</span>
+              </Link>
+              <Link
+                to="/create"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create Another Photobooth</span>
+              </Link>
+            </nav>
             <ThemeToggle />
-          </nav>
-        )}
-
-        {/* Mobile Menu Toggle (for full, waiting, result) */}
-        {variant !== 'setup' && variant !== 'camera' && (
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-hairline)] text-[var(--color-ink)] md:hidden"
-            aria-label="Open navigation menu"
-            aria-expanded={mobileOpen}
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] md:hidden"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
 
       {/* Mobile Slide-Out Navigation Drawer rendered in document.body portal to escape header backdrop-blur containing block */}
-      {typeof document !== 'undefined' &&
+      {variant !== 'setup' &&
+        variant !== 'camera' &&
+        typeof document !== 'undefined' &&
         createPortal(
           <div
             className={`fixed inset-0 z-[100] md:hidden ${
@@ -309,7 +331,7 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
                 </button>
               </div>
 
-              {/* Scrollable Navigation Links + Theme Control */}
+              {/* Scrollable Navigation Links */}
               <div className="flex-1 overflow-y-auto px-4 py-4">
                 <div className="flex flex-col gap-1">
                   <Link
@@ -360,11 +382,6 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
                     <HelpCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
                     <span>How It Works</span>
                   </a>
-                </div>
-
-                {/* Theme Toggle below navigation links */}
-                <div className="mt-5 border-t border-[var(--color-hairline)] pt-5">
-                  <ThemeToggle inline />
                 </div>
               </div>
 
