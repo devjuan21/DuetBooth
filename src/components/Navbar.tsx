@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -67,6 +68,20 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileOpen]);
 
   const handleLinkClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -245,95 +260,130 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
         )}
       </div>
 
-      {/* Mobile Slide-Out Navigation Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
+      {/* Mobile Slide-Out Navigation Drawer rendered in document.body portal to escape header backdrop-blur containing block */}
+      {typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="fixed inset-0 bg-black/35 backdrop-blur-[1px]"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <nav
-            aria-label="Mobile navigation"
-            className="fixed bottom-0 right-0 top-0 flex w-72 max-w-[82vw] flex-col justify-between border-l border-[var(--color-hairline)] bg-[var(--color-linen)] p-5 shadow-xl"
+            className={`fixed inset-0 z-[100] md:hidden ${
+              mobileOpen ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+            aria-hidden={!mobileOpen}
           >
-            <div>
-              <div className="flex items-center justify-between border-b border-[var(--color-hairline)] pb-4">
-                <span className="font-serif text-xl text-[var(--color-ink)]">
-                  DuetBooth
-                </span>
+            {/* Dark Backdrop */}
+            <div
+              className={`fixed inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 ${
+                mobileOpen ? 'opacity-100' : 'opacity-0'
+              }`}
+              onClick={() => setMobileOpen(false)}
+              aria-hidden="true"
+            />
+
+            {/* Right-Edge Fixed Drawer Panel */}
+            <nav
+              aria-label="Mobile navigation"
+              className={`fixed right-0 top-0 flex h-[100dvh] w-[min(320px,85vw)] flex-col border-l border-[var(--color-hairline)] bg-[var(--color-linen)] shadow-2xl transition-transform duration-200 ease-out ${
+                mobileOpen ? 'translate-x-0' : 'translate-x-full'
+              }`}
+            >
+              {/* Drawer Header */}
+              <div className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--color-hairline)] px-5">
+                <Link
+                  to="/"
+                  onClick={() => setMobileOpen(false)}
+                  tabIndex={mobileOpen ? 0 : -1}
+                  className="flex items-center gap-2.5 text-[var(--color-ink)]"
+                >
+                  <DuetBoothMark className="h-6 w-6 shrink-0" />
+                  <span className="font-serif text-xl tracking-tight text-[var(--color-ink)]">
+                    DuetBooth
+                  </span>
+                </Link>
                 <button
                   type="button"
                   onClick={() => setMobileOpen(false)}
+                  tabIndex={mobileOpen ? 0 : -1}
                   aria-label="Close navigation menu"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-hairline)] text-[var(--color-ink)]"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mt-5 flex flex-col gap-1.5">
-                <Link
-                  to="/"
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex h-11 items-center gap-3 px-3 text-base ${
-                    isActive('/')
-                      ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
-                      : 'text-[var(--color-ink-muted)]'
-                  }`}
-                >
-                  <Home className="h-4 w-4" />
-                  <span>Home</span>
-                </Link>
-                <Link
-                  to="/join"
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex h-11 items-center gap-3 px-3 text-base ${
-                    isActive('/join')
-                      ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
-                      : 'text-[var(--color-ink-muted)]'
-                  }`}
-                >
-                  <Link2 className="h-4 w-4" />
-                  <span>Join a Session</span>
-                </Link>
-                <Link
-                  to="/my-photobooths"
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex h-11 items-center gap-3 px-3 text-base ${
-                    isActive('/my-photobooths')
-                      ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
-                      : 'text-[var(--color-ink-muted)]'
-                  }`}
-                >
-                  <FolderHeart className="h-4 w-4" />
-                  <span>My Photobooths</span>
-                </Link>
-                <a
-                  href="/#how-it-works"
-                  onClick={() => setMobileOpen(false)}
-                  className="flex h-11 items-center gap-3 px-3 text-base text-[var(--color-ink-muted)]"
-                >
-                  <HelpCircle className="h-4 w-4" />
-                  <span>How It Works</span>
-                </a>
-              </div>
-            </div>
+              {/* Scrollable Navigation Links + Theme Control */}
+              <div className="flex-1 overflow-y-auto px-4 py-4">
+                <div className="flex flex-col gap-1">
+                  <Link
+                    to="/"
+                    onClick={() => setMobileOpen(false)}
+                    tabIndex={mobileOpen ? 0 : -1}
+                    className={`flex h-12 items-center gap-3.5 rounded-lg px-3.5 text-base transition-colors ${
+                      isActive('/')
+                        ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
+                        : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-stone-warm)]/50 hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    <Home className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>Home</span>
+                  </Link>
+                  <Link
+                    to="/join"
+                    onClick={() => setMobileOpen(false)}
+                    tabIndex={mobileOpen ? 0 : -1}
+                    className={`flex h-12 items-center gap-3.5 rounded-lg px-3.5 text-base transition-colors ${
+                      isActive('/join')
+                        ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
+                        : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-stone-warm)]/50 hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    <Link2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>Join a Session</span>
+                  </Link>
+                  <Link
+                    to="/my-photobooths"
+                    onClick={() => setMobileOpen(false)}
+                    tabIndex={mobileOpen ? 0 : -1}
+                    className={`flex h-12 items-center gap-3.5 rounded-lg px-3.5 text-base transition-colors ${
+                      isActive('/my-photobooths')
+                        ? 'bg-[var(--color-stone-warm)] font-semibold text-[var(--color-ink)]'
+                        : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-stone-warm)]/50 hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    <FolderHeart className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>My Photobooths</span>
+                  </Link>
+                  <a
+                    href="/#how-it-works"
+                    onClick={() => setMobileOpen(false)}
+                    tabIndex={mobileOpen ? 0 : -1}
+                    className="flex h-12 items-center gap-3.5 rounded-lg px-3.5 text-base text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-stone-warm)]/50 hover:text-[var(--color-ink)]"
+                  >
+                    <HelpCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>How It Works</span>
+                  </a>
+                </div>
 
-            <div className="space-y-3 border-t border-[var(--color-hairline)] pt-4">
-              <ThemeToggle inline />
-              <Link
-                to="/create"
-                onClick={() => setMobileOpen(false)}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)]"
-              >
-                <Camera className="h-4 w-4" />
-                <span>Create Photobooth</span>
-              </Link>
-            </div>
-          </nav>
-        </div>
-      )}
+                {/* Theme Toggle below navigation links */}
+                <div className="mt-5 border-t border-[var(--color-hairline)] pt-5">
+                  <ThemeToggle inline />
+                </div>
+              </div>
+
+              {/* Bottom Primary CTA with safe-area padding */}
+              <div className="shrink-0 border-t border-[var(--color-hairline)] bg-[var(--color-linen)] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
+                <Link
+                  to="/create"
+                  onClick={() => setMobileOpen(false)}
+                  tabIndex={mobileOpen ? 0 : -1}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+                >
+                  <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Create Photobooth</span>
+                </Link>
+              </div>
+            </nav>
+          </div>,
+          document.body
+        )}
     </header>
   );
 }

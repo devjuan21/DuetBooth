@@ -19,7 +19,11 @@ import {
 import { PhotoStyleSelector } from '../components/PhotoStyleSelector';
 import {
   getSavedBoothMode,
+  getSavedPhotoCount,
+  getSavedPhotoStyle,
   saveBoothMode,
+  savePhotoCount,
+  savePhotoStyle,
   saveSessionCustomization,
 } from '../lib/sessionStorage';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -63,8 +67,12 @@ export function CreateSessionPage() {
   const [step, setStep] = useState<CreateStep>('mode');
   const [displayName, setDisplayName] = useState('');
   const [partnerName, setPartnerName] = useState('');
-  const [photoCount, setPhotoCount] = useState<PhotoCount | null>(3);
-  const [photoStyle, setPhotoStyle] = useState<PhotoStyleId>('free-style');
+  const [photoCount, setPhotoCount] = useState<PhotoCount | null>(() =>
+    getSavedPhotoCount()
+  );
+  const [photoStyle, setPhotoStyle] = useState<PhotoStyleId>(() =>
+    sanitizePhotoStyleForCount(getSavedPhotoStyle(), getSavedPhotoCount())
+  );
   const [capturedPhotos, setCapturedPhotos] = useState<CapturedPhoto[]>([]);
   const [partnerPhotos, setPartnerPhotos] = useState<CapturedPhoto[]>([]);
   const [localSessionToken] = useState(
@@ -113,8 +121,10 @@ export function CreateSessionPage() {
 
   const handleSelectPhotoCount = (nextCount: PhotoCount) => {
     setPhotoCount(nextCount);
+    savePhotoCount(nextCount);
     if (isHeartGuideStyle(photoStyle) && !isHeartGuideAvailable(nextCount)) {
       setPhotoStyle('free-style');
+      savePhotoStyle('free-style');
       showToast(
         'Heart Guide is available only for 2 or 3 photos per person. A standard template has been selected.',
         'info'
@@ -537,11 +547,13 @@ export function CreateSessionPage() {
               onSelectStyle={(nextStyle) => {
                 const safe = sanitizePhotoStyleForCount(nextStyle, photoCount);
                 setPhotoStyle(safe);
+                savePhotoStyle(safe);
               }}
               onBack={() => setStep('count')}
               onContinue={() => setStep(isInPerson ? 'capture-p1' : 'capture')}
               onSkip={() => {
                 setPhotoStyle('free-style');
+                savePhotoStyle('free-style');
                 setStep(isInPerson ? 'capture-p1' : 'capture');
               }}
             />

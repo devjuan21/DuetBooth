@@ -2,6 +2,7 @@ import type {
   BoothMode,
   ParticipantRole,
   PhotoCount,
+  PhotoStyleId,
   TemplateCustomization,
   TemplateId,
 } from '../types/photobooth';
@@ -10,6 +11,8 @@ const SECRET_PREFIX = 'duetbooth_secret_';
 const CUSTOM_PREFIX = 'duetbooth_custom_';
 const HISTORY_KEY = 'duetbooth_session_history';
 const BOOTH_MODE_KEY = 'duetbooth_booth_mode';
+const PHOTO_STYLE_KEY = 'duetbooth_photo_style';
+const PHOTO_COUNT_KEY = 'duetbooth_photo_count';
 
 export function saveBoothMode(mode: BoothMode): void {
   try {
@@ -25,6 +28,40 @@ export function getSavedBoothMode(): BoothMode | null {
     return val === 'in-person' || val === 'online' ? val : null;
   } catch {
     return null;
+  }
+}
+
+export function savePhotoStyle(style: PhotoStyleId): void {
+  try {
+    sessionStorage.setItem(PHOTO_STYLE_KEY, style);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSavedPhotoStyle(): PhotoStyleId {
+  try {
+    const val = sessionStorage.getItem(PHOTO_STYLE_KEY);
+    return val === 'together-heart' || val === 'free-style' ? val : 'free-style';
+  } catch {
+    return 'free-style';
+  }
+}
+
+export function savePhotoCount(count: PhotoCount): void {
+  try {
+    sessionStorage.setItem(PHOTO_COUNT_KEY, String(count));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSavedPhotoCount(): PhotoCount {
+  try {
+    const val = Number(sessionStorage.getItem(PHOTO_COUNT_KEY));
+    return val === 2 || val === 3 || val === 4 ? val : 3;
+  } catch {
+    return 3;
   }
 }
 

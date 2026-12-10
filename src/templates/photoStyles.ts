@@ -18,10 +18,10 @@ export const PHOTO_STYLES: PhotoStyleDefinition[] = [
   },
   {
     id: 'free-style',
-    name: 'Free Style (Normal Capture)',
+    name: 'Free Style',
     subtitle:
-      'Standard full-frame camera capture with no pose overlay, using your chosen number of pictures.',
-    badge: 'Default',
+      'Capture your photos naturally without guided heart poses. Choose your favorite Polaroid or photo layout together.',
+    badge: 'Flexible',
   },
 ];
 

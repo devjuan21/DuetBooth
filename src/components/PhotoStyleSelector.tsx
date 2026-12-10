@@ -23,7 +23,7 @@ function StyleVisualDiagram({
 
   if (styleId === 'together-heart') {
     return (
-      <div className="relative flex h-48 w-full items-center justify-center border-b border-[var(--color-hairline)] bg-[var(--color-matte)] p-5 sm:h-full sm:border-b-0 sm:border-r">
+      <div className="relative flex h-44 w-full items-center justify-center border-b border-[var(--color-hairline)] bg-[var(--color-matte)] p-4">
         <div
           className="relative grid h-36 w-36 grid-cols-2 gap-0.5 border border-[var(--color-ink)]/35 bg-[var(--color-strip-paper)] p-1"
           style={{
@@ -70,17 +70,32 @@ function StyleVisualDiagram({
     );
   }
 
-  // free-style
+  // free-style: clean Polaroid/strip multi-frame preview matching photoCount * 2
+  const rows = Array.from({ length: photoCount }, (_, i) => i);
   return (
-    <div className="relative flex h-48 w-full items-center justify-center border-b border-[var(--color-hairline)] bg-[var(--color-matte)] p-5 sm:h-full sm:border-b-0 sm:border-r">
-      <div className="relative flex h-32 w-36 items-center justify-center border border-[var(--color-ink)]/35 bg-[var(--color-strip-paper)]">
-        <span className="absolute left-2.5 top-2.5 h-3 w-3 border-l border-t border-[var(--color-ink)]/60" />
-        <span className="absolute right-2.5 top-2.5 h-3 w-3 border-r border-t border-[var(--color-ink)]/60" />
-        <span className="absolute bottom-2.5 left-2.5 h-3 w-3 border-b border-l border-[var(--color-ink)]/60" />
-        <span className="absolute bottom-2.5 right-2.5 h-3 w-3 border-b border-r border-[var(--color-ink)]/60" />
-        <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-          Normal Camera
-        </span>
+    <div className="relative flex h-44 w-full items-center justify-center border-b border-[var(--color-hairline)] bg-[var(--color-matte)] p-4">
+      <div className="relative flex h-36 w-36 flex-col justify-between border border-[var(--color-ink)]/35 bg-[var(--color-strip-paper)] p-1.5">
+        <div
+          className="grid flex-1 grid-cols-2 gap-1"
+          style={{ gridTemplateRows: `repeat(${photoCount}, minmax(0, 1fr))` }}
+        >
+          {rows.map((r) => (
+            <div key={r} className="contents">
+              <div
+                className="border border-[var(--color-ink)]/15"
+                style={{ backgroundColor: 'var(--color-strip-cam-a-1)' }}
+              />
+              <div
+                className="border border-[var(--color-ink)]/15"
+                style={{ backgroundColor: 'var(--color-strip-cam-b-1)' }}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="mt-1 flex items-center justify-between border-t border-[var(--color-ink)]/15 pt-1 font-mono text-[7px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+          <span>Polaroid</span>
+          <span>4×6 / 2×6</span>
+        </div>
       </div>
       <span className="absolute bottom-2.5 right-3 rounded bg-[var(--color-surface)]/90 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[var(--color-ink-muted)]">
         {photoCount * 2} Frames
@@ -99,10 +114,7 @@ export function PhotoStyleSelector({
 }: PhotoStyleSelectorProps) {
   const availableStyles = getAvailablePhotoStyles(photoCount);
   const heartAvailable = isHeartGuideAvailable(photoCount);
-  // For 2 or 3 photos, spotlight only "Together We Make a Heart" (Skip Style handles normal capture)
-  const displayedStyles = heartAvailable
-    ? availableStyles.filter((s) => s.id === 'together-heart')
-    : availableStyles;
+  const totalFrames = photoCount * 2;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -116,8 +128,8 @@ export function PhotoStyleSelector({
           </h1>
           <p className="mt-1.5 max-w-xl text-sm text-[var(--color-ink-muted)]">
             {heartAvailable
-              ? `Optionally enable the collaborative heart pose guide for your ${photoCount}-photo session (${photoCount * 2} frames combined), or skip to capture normally.`
-              : `Your 4-photo session (8 frames combined) uses standard full-frame capture with all Polaroid, strip, and landscape templates.`}
+              ? `Choose a collaborative heart guide or flexible free-style capture for your ${photoCount}-photo session (${totalFrames} frames combined).`
+              : `Your 4-photo session (${totalFrames} frames combined) uses Free Style with full access to all Polaroid, strip, portrait, and landscape layouts.`}
           </p>
         </div>
 
@@ -131,29 +143,29 @@ export function PhotoStyleSelector({
         </button>
       </div>
 
-      {/* Centered, full-width feature card */}
-      <div className="mx-auto w-full">
-        {displayedStyles.map((style) => {
+      {/* Equal-width, equal-height selection cards (2 side-by-side for 2/3 photos; single centered for 4 photos) */}
+      <div
+        className={`grid gap-5 ${
+          availableStyles.length === 1
+            ? 'mx-auto max-w-md grid-cols-1'
+            : 'grid-cols-1 sm:grid-cols-2'
+        }`}
+      >
+        {availableStyles.map((style) => {
           const isSelected = selectedStyle === style.id;
           return (
             <button
               key={style.id}
               type="button"
-              onClick={() =>
-                onSelectStyle(
-                  style.id === 'together-heart' && isSelected
-                    ? 'free-style'
-                    : style.id
-                )
-              }
+              onClick={() => onSelectStyle(style.id)}
               aria-pressed={isSelected}
-              className={`group grid w-full border text-left transition-all duration-200 sm:grid-cols-[240px_1fr] ${
+              className={`group flex h-full w-full flex-col border text-left transition-all duration-200 hover:-translate-y-0.5 ${
                 isSelected
                   ? 'border-[var(--color-ink)] bg-[var(--color-surface-subtle)] ring-1 ring-[var(--color-ink)]'
                   : 'border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] hover:border-[var(--color-ink-muted)]'
               }`}
             >
-              <div className="relative w-full">
+              <div className="relative w-full shrink-0">
                 <StyleVisualDiagram styleId={style.id} photoCount={photoCount} />
                 {isSelected && (
                   <span
@@ -165,27 +177,26 @@ export function PhotoStyleSelector({
                 )}
               </div>
 
-              <div className="flex flex-1 flex-col justify-between p-6 sm:p-7">
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <h2 className="font-serif text-2xl leading-snug text-[var(--color-ink)] sm:text-3xl">
-                      {style.name}
-                    </h2>
-                    <span className="shrink-0 rounded-full border border-[var(--color-hairline)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-                      {style.badge}
-                    </span>
-                  </div>
-                  <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--color-ink-muted)]">
-                    {style.subtitle}
-                  </p>
+              <div className="flex flex-1 flex-col p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="font-serif text-2xl leading-snug text-[var(--color-ink)]">
+                    {style.name}
+                  </h2>
+                  <span className="shrink-0 rounded-full border border-[var(--color-hairline)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+                    {style.badge}
+                  </span>
                 </div>
 
-                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-hairline)] pt-4">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-                    {photoCount * 2} Frames · {photoCount} Photos Each
+                <p className="mt-2.5 min-h-[3.75rem] text-xs leading-relaxed text-[var(--color-ink-muted)] sm:text-sm">
+                  {style.subtitle}
+                </p>
+
+                <div className="mt-auto flex items-center justify-between border-t border-[var(--color-hairline)] pt-3.5">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+                    {totalFrames} Frames · {photoCount} Photos Each
                   </span>
-                  <span className="font-mono text-[11px] font-medium text-[var(--color-ink)]">
-                    {isSelected ? 'Selected' : 'Click to select'}
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--color-ink)]">
+                    {isSelected ? 'Selected' : 'Select'}
                   </span>
                 </div>
               </div>
