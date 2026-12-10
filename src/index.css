@@ -78,6 +78,10 @@
 
 @layer base {
   html {
+    min-height: 100%;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: auto;
     background-color: var(--color-linen);
     color: var(--color-ink);
     font-family: var(--font-sans);
@@ -94,10 +98,25 @@
 
   body {
     margin: 0;
+    min-height: 100vh;
     min-height: 100dvh;
+    height: auto;
     background-color: var(--color-linen);
     color: var(--color-ink);
-    overflow-x: hidden;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  #root {
+    min-height: 100vh;
+    min-height: 100dvh;
+    height: auto;
+    overflow: visible;
+  }
+
+  main {
+    min-height: 0;
+    overflow-y: visible;
   }
 
   ::selection {

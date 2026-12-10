@@ -4,7 +4,7 @@ export function Footer() {
   const year = new Date().getFullYear();
 
   return (
-    <footer className="border-t border-[var(--color-hairline)] bg-[var(--color-stone-warm)]/50 py-8">
+    <footer className="mt-auto shrink-0 border-t border-[var(--color-hairline)] bg-[var(--color-stone-warm)]/50 pb-10 pt-8">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-4 text-sm text-[var(--color-ink-muted)]">
           <div className="flex items-center gap-3">
