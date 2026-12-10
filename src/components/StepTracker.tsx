@@ -6,13 +6,25 @@ export interface WorkflowStep {
 }
 
 export const CREATOR_STEPS: WorkflowStep[] = [
-  { id: 'count', label: 'Choose Photos' },
-  { id: 'style', label: 'Photo Style' },
+  { id: 'mode', label: 'Experience' },
+  { id: 'count', label: 'Photos' },
+  { id: 'style', label: 'Style' },
   { id: 'capture', label: 'Take Photos' },
-  { id: 'invite', label: 'Invite Friend' },
+  { id: 'invite', label: 'Invite' },
   { id: 'template', label: 'Template' },
-  { id: 'text', label: 'Add Text' },
-  { id: 'result', label: 'Collage' },
+  { id: 'text', label: 'Text' },
+  { id: 'result', label: 'Download' },
+];
+
+export const IN_PERSON_STEPS: WorkflowStep[] = [
+  { id: 'mode', label: 'Experience' },
+  { id: 'count', label: 'Photos' },
+  { id: 'style', label: 'Style' },
+  { id: 'capture-p1', label: 'Person 1' },
+  { id: 'capture-p2', label: 'Person 2' },
+  { id: 'template', label: 'Template' },
+  { id: 'text', label: 'Text' },
+  { id: 'result', label: 'Download' },
 ];
 
 export const GUEST_STEPS: WorkflowStep[] = [

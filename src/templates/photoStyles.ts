@@ -1,21 +1,20 @@
-import type { PhotoStyleId } from '../types/photobooth';
+import type { PhotoCount, PhotoStyleId } from '../types/photobooth';
+import { isHeartGuideAvailable, isHeartGuideStyle } from './heartLayout';
 
 export interface PhotoStyleDefinition {
   id: PhotoStyleId;
   name: string;
   subtitle: string;
   badge: string;
-  requiredPhotos?: 4;
 }
 
 export const PHOTO_STYLES: PhotoStyleDefinition[] = [
   {
-    id: 'guided-heart-pose',
-    name: 'Guided Heart Pose (4 Photos)',
+    id: 'together-heart',
+    name: 'Together We Make a Heart',
     subtitle:
-      'Step-by-step ghosted hand guides across 4 rectangular frames that connect in a 2×2 grid to form one continuous heart.',
-    badge: '4 Photos · Guided',
-    requiredPhotos: 4,
+      'Capture your half of the heart, invite your friend, and let them complete the other half.',
+    badge: 'Collaborative',
   },
   {
     id: 'free-style',
@@ -26,6 +25,16 @@ export const PHOTO_STYLES: PhotoStyleDefinition[] = [
   },
 ];
 
+export function getAvailablePhotoStyles(
+  photosPerPerson: PhotoCount
+): PhotoStyleDefinition[] {
+  return PHOTO_STYLES.filter(
+    (style) => !isHeartGuideStyle(style.id) || isHeartGuideAvailable(photosPerPerson)
+  );
+}
+
 export function getPhotoStyleById(id?: string | null): PhotoStyleDefinition {
-  return PHOTO_STYLES.find((s) => s.id === id) ?? PHOTO_STYLES[1];
+  return (
+    PHOTO_STYLES.find((s) => s.id === id) ?? PHOTO_STYLES[PHOTO_STYLES.length - 1]
+  );
 }

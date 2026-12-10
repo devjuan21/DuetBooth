@@ -35,12 +35,15 @@ export function SessionWaitingPage() {
     photos,
     result,
     callerRole,
+    callerId,
     signedUrls,
     connectionState,
     peerOnline,
     invitationOpened,
     peerDisconnected,
     refresh,
+    broadcastEvent,
+    remoteCustomizationPatch,
   } = usePhotoboothSession(token);
 
   const [copied, setCopied] = useState(false);
@@ -192,6 +195,9 @@ export function SessionWaitingPage() {
             photos={photos}
             result={result}
             signedUrls={signedUrls}
+            callerId={callerId}
+            broadcastEvent={broadcastEvent}
+            remoteCustomizationPatch={remoteCustomizationPatch}
             stage={studioStage}
             onStageChange={setStudioStage}
           />
@@ -203,6 +209,9 @@ export function SessionWaitingPage() {
 
   const creatorPhotos = photos.filter((p) => p.participant_id === creator?.id);
   const guestPhotos = photos.filter((p) => p.participant_id === guest?.id);
+  const totalSubmitted = creatorPhotos.length + guestPhotos.length;
+  const totalRequired = session.photo_count * 2;
+  const isTogetherHeart = session.photo_style === 'together-heart';
 
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
@@ -211,7 +220,9 @@ export function SessionWaitingPage() {
         steps={CREATOR_STEPS}
         currentStepId="invite"
         hint={
-          guest
+          isTogetherHeart
+            ? `${totalSubmitted}/${totalRequired} total photos submitted`
+            : guest
             ? `Waiting for ${guest.display_name} to finish`
             : 'Share the link or QR code with 1 friend'
         }
@@ -233,7 +244,9 @@ export function SessionWaitingPage() {
             </span>
           </div>
           <span className="font-mono text-xs text-[var(--color-ink-muted)]">
-            {session.photo_count} Frames Each · 1 Friend Limit
+            {isTogetherHeart
+              ? `Together We Make a Heart · ${session.photo_count} + ${session.photo_count} (${totalRequired} Total)`
+              : `${session.photo_count} Frames Each · ${totalRequired} Total`}
           </span>
         </div>
 
@@ -241,10 +254,16 @@ export function SessionWaitingPage() {
           {/* Invitation, QR Code & Waiting Room Card */}
           <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6 sm:p-8">
             <h1 className="font-serif text-3xl text-[var(--color-ink)] sm:text-4xl">
-              {guest ? 'Waiting Room' : 'Invite 1 Friend'}
+              {isTogetherHeart
+                ? 'Your Half Is Ready!'
+                : guest
+                ? 'Waiting Room'
+                : 'Invite 1 Friend'}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-              {guest
+              {isTogetherHeart
+                ? `Your ${session.photo_count} Left Half Heart photos are ready! Waiting for your friend to capture their ${session.photo_count} Right Half Heart photos.`
+                : guest
                 ? `${guest.display_name} is taking their ${session.photo_count} photos. Once they finish, you can choose your Polaroid template together.`
                 : `Your ${session.photo_count} frames are saved. Send this private link or scan the QR code to invite one friend.`}
             </p>
@@ -326,7 +345,7 @@ export function SessionWaitingPage() {
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)]/60 p-3.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-[var(--color-ink)]">
                       {creator?.display_name ?? session.creator_name}
                     </span>
@@ -334,6 +353,11 @@ export function SessionWaitingPage() {
                       {creatorPhotos.length}/{session.photo_count} photos
                     </span>
                   </div>
+                  {isTogetherHeart && (
+                    <p className="mt-0.5 font-mono text-[11px] text-[var(--color-ink-muted)]">
+                      Left Half Heart
+                    </p>
+                  )}
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
                     <UserCheck className="h-3.5 w-3.5 text-emerald-700" />
                     <span>Submitted</span>
@@ -341,7 +365,7 @@ export function SessionWaitingPage() {
                 </div>
 
                 <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)]/60 p-3.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-[var(--color-ink)]">
                       {guest ? guest.display_name : 'Invited Friend'}
                     </span>
@@ -349,12 +373,19 @@ export function SessionWaitingPage() {
                       {guestPhotos.length}/{session.photo_count} photos
                     </span>
                   </div>
+                  {isTogetherHeart && (
+                    <p className="mt-0.5 font-mono text-[11px] text-[var(--color-ink-muted)]">
+                      Right Half Heart
+                    </p>
+                  )}
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
                     <Clock className="h-3.5 w-3.5" />
                     <span>
                       {!guest
                         ? invitationOpened
                           ? 'Link opened — joining…'
+                          : isTogetherHeart
+                          ? 'Waiting for their half'
                           : 'Waiting to join'
                         : peerOnline
                         ? guest.status === 'camera_ready' || guest.status === 'capturing'
@@ -367,6 +398,10 @@ export function SessionWaitingPage() {
                   </p>
                 </div>
               </div>
+
+              <p className="mt-3 font-mono text-xs text-[var(--color-ink)]">
+                Total session: {totalSubmitted}/{totalRequired} photos submitted
+              </p>
 
               <div className="mt-5 flex items-center justify-between border-t border-[var(--color-hairline)] pt-4 text-xs text-[var(--color-ink-muted)]">
                 <span>Template customization unlocks once both finish.</span>

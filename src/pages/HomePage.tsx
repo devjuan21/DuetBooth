@@ -41,7 +41,7 @@ export function HomePage() {
       <main>
         {/* Hero Section */}
         <section className="border-b border-[var(--color-hairline)]">
-          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-14 sm:px-6 md:py-20 lg:grid-cols-[1.08fr_0.92fr] lg:items-center lg:gap-14 lg:px-8">
+          <div className="mx-auto grid max-w-6xl gap-12 px-4 pt-[50px] pb-14 sm:px-6 md:pb-20 lg:grid-cols-[1.08fr_0.92fr] lg:items-center lg:gap-14 lg:px-8">
             <div className="max-w-xl">
               <h1 className="font-serif text-5xl leading-[1.04] tracking-[-0.02em] text-[var(--color-ink)] sm:text-6xl lg:text-[4.25rem]">
                 A Little Photo Booth, Made for Two.

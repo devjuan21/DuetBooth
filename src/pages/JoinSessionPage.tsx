@@ -243,12 +243,17 @@ export function JoinSessionPage() {
           hint={`Capture ${session.photo_count} photos`}
         />
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:px-8">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-3 sm:px-6 sm:py-5 lg:px-8">
           <CameraBooth
             photoCount={session.photo_count}
             participantName={guest.display_name}
             photoStyle={session.photo_style ?? 'free-style'}
-            confirmLabel="Submit Photos & Continue"
+            participantRole="guest"
+            confirmLabel={
+              session.photo_style === 'together-heart'
+                ? 'Submit My Half & Complete Heart'
+                : 'Submit Photos & Continue'
+            }
             onCameraReady={() => {
               void updateParticipantStatus(
                 session.invitation_token,
@@ -295,13 +300,16 @@ export function JoinSessionPage() {
               Photobooth Invitation
             </p>
             <h1 className="mt-2 font-serif text-4xl text-[var(--color-ink)]">
-              {session.creator_name} invited you to take {session.photo_count} photos.
+              {session.photo_style === 'together-heart'
+                ? `${session.creator_name} took ${session.photo_count} Left Half Heart photos — take your ${session.photo_count} Right Half photos!`
+                : `${session.creator_name} invited you to take ${session.photo_count} photos.`}
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--color-ink-muted)]">
               Photo Style:{' '}
-              <strong>{getPhotoStyleById(session.photo_style).name}</strong>. Enter your
-              display name, capture your {session.photo_count} frames, and then customize
-              your shared Polaroid template and text together.
+              <strong>{getPhotoStyleById(session.photo_style).name}</strong>.{' '}
+              {session.photo_style === 'together-heart'
+                ? `Capture ${session.photo_count} Right Half Heart photos (${session.photo_count * 2} frames combined) to connect with your friend in the middle.`
+                : `Enter your display name, capture your ${session.photo_count} frames, and then customize your shared Polaroid template and text together.`}
             </p>
 
             <form onSubmit={(e) => void handleJoin(e)} className="mt-7 space-y-4">

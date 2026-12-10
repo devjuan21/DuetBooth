@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlignCenter,
@@ -9,28 +9,42 @@ import {
   Check,
   Download,
   Eraser,
+  Lock,
   Plus,
-  RefreshCw,
   Share2,
   SlidersHorizontal,
 } from 'lucide-react';
 import { composeCollaborativeCollage } from '../lib/collageComposer';
+import { getSessionEditingCapabilities } from '../templates/heartLayout';
+import { getPhotoLayoutById } from '../templates/photoLayouts';
 import {
+  getRequiredFrameCount,
   getTemplateById,
-  PHOTOBOOTH_TEMPLATES,
+  getTemplatesForFrameCount,
+  isTemplateCompatible,
   TEMPLATE_CATEGORIES,
 } from '../templates/photoboothTemplates';
 import { getSessionCustomization, saveSessionCustomization } from '../lib/sessionStorage';
 import { uploadAndSaveCollage } from '../services/photoboothService';
+import type { CustomizationSyncPatch } from '../hooks/usePhotoboothSession';
+import {
+  InteractiveCollageEditor,
+  type TrayPhotoItem,
+} from './InteractiveCollageEditor';
+import { LayoutGallery } from './LayoutGallery';
 import type {
   BorderThickness,
+  ComposedFrameBox,
+  CornerRadius,
   FontSize,
   FontStyle,
+  FramePlacement,
   PhotoArrangement,
   PhotoboothParticipant,
   PhotoboothPhoto,
   PhotoboothResult,
   PhotoboothSession,
+  PhotoSpacing,
   TemplateCategory,
   TemplateCustomization,
   TemplateId,
@@ -46,6 +60,10 @@ interface CollageResultViewProps {
   photos: PhotoboothPhoto[];
   result: PhotoboothResult | null;
   signedUrls: Record<string, string>;
+  callerId?: string | null;
+  broadcastEvent?: (event: string, payload?: Record<string, unknown>) => void;
+  remoteCustomizationPatch?: CustomizationSyncPatch | null;
+  isLocalSession?: boolean;
   stage?: CollaborativeStudioStage;
   onStageChange?: (stage: CollaborativeStudioStage) => void;
 }
@@ -82,22 +100,47 @@ export function CollageResultView({
   photos,
   result,
   signedUrls,
+  callerId,
+  broadcastEvent,
+  remoteCustomizationPatch,
+  isLocalSession = false,
   stage = 'template',
   onStageChange,
 }: CollageResultViewProps) {
   const savedCustom = getSessionCustomization(session.invitation_token);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<TemplateId>(
+  const capabilities = getSessionEditingCapabilities(
+    session.photo_style,
+    session.photo_count
+  );
+  const totalFrames = getRequiredFrameCount(session.photo_count);
+  const compatibleTemplates = getTemplatesForFrameCount(totalFrames);
+  const initialCandidate = getTemplateById(
     savedCustom?.templateId ?? session.template_id
   );
+  const resolvedInitialId = isTemplateCompatible(initialCandidate, totalFrames)
+    ? initialCandidate.id
+    : (compatibleTemplates[0]?.id ?? initialCandidate.id);
+
+  const [selectedTemplateId, setSelectedTemplateId] =
+    useState<TemplateId>(resolvedInitialId);
   const template = getTemplateById(selectedTemplateId);
 
   const creator = participants.find((p) => p.participant_role === 'creator');
   const guest = participants.find((p) => p.participant_role === 'guest');
 
   const [customization, setCustomization] = useState<TemplateCustomization>({
-    arrangement: savedCustom?.arrangement ?? template.defaultArrangement,
+    layoutId: capabilities.canEditFrameLayout ? savedCustom?.layoutId : undefined,
+    arrangement: capabilities.canEditFrameLayout
+      ? (savedCustom?.arrangement ?? template.defaultArrangement)
+      : 'side-by-side',
+    spacing: capabilities.canEditFrameLayout
+      ? (savedCustom?.spacing ?? template.spacing)
+      : template.spacing,
     borderThickness: savedCustom?.borderThickness ?? template.borderThickness,
+    borderColor: savedCustom?.borderColor ?? '',
+    cornerRadius: savedCustom?.cornerRadius ?? 'none',
     backgroundColor: savedCustom?.backgroundColor ?? '',
+    framePlacements: savedCustom?.framePlacements ?? {},
     caption: savedCustom?.caption ?? '',
     message: savedCustom?.message ?? '',
     customNames: savedCustom?.customNames ?? '',
@@ -115,16 +158,149 @@ export function CollageResultView({
 
   const [collageDataUrl, setCollageDataUrl] = useState<string | null>(null);
   const [collageBlob, setCollageBlob] = useState<Blob | null>(null);
+  const [frameBoxes, setFrameBoxes] = useState<ComposedFrameBox[]>([]);
   const [isComposing, setIsComposing] = useState(true);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
+  const trayPhotos = useMemo<TrayPhotoItem[]>(() => {
+    if (!creator || !guest) return [];
+    const cUrls = photos
+      .filter((p) => p.participant_id === creator.id)
+      .sort((a, b) => a.photo_order - b.photo_order)
+      .map((p) => signedUrls[p.photo_url])
+      .filter(Boolean);
+    const gUrls = photos
+      .filter((p) => p.participant_id === guest.id)
+      .sort((a, b) => a.photo_order - b.photo_order)
+      .map((p) => signedUrls[p.photo_url])
+      .filter(Boolean);
+
+    return [
+      ...cUrls.map((url, idx) => ({
+        key: `creator:${idx}`,
+        role: 'creator' as const,
+        index: idx,
+        label: `${creator.display_name} #${idx + 1}`,
+        url,
+      })),
+      ...gUrls.map((url, idx) => ({
+        key: `guest:${idx}`,
+        role: 'guest' as const,
+        index: idx,
+        label: `${guest.display_name} #${idx + 1}`,
+        url,
+      })),
+    ];
+  }, [creator, guest, photos, signedUrls]);
+
+  // Merge incoming real-time customization/placement updates from partner without overwriting unrelated slots
+  useEffect(() => {
+    if (!remoteCustomizationPatch?.patch) return;
+    const { patch } = remoteCustomizationPatch;
+    if (patch.templateId) {
+      setSelectedTemplateId(patch.templateId);
+    }
+    setCustomization((prev) => {
+      const sanitizedPatch: Partial<TemplateCustomization> = { ...patch };
+      if (!capabilities.canEditFrameLayout) {
+        delete sanitizedPatch.layoutId;
+        delete sanitizedPatch.arrangement;
+        delete sanitizedPatch.spacing;
+      }
+      return {
+        ...prev,
+        ...sanitizedPatch,
+        framePlacements: sanitizedPatch.framePlacements
+          ? { ...(prev.framePlacements ?? {}), ...sanitizedPatch.framePlacements }
+          : prev.framePlacements,
+      };
+    });
+  }, [remoteCustomizationPatch, capabilities.canEditFrameLayout]);
+
+  const emitSyncPatch = (patch: Partial<TemplateCustomization>) => {
+    if (!broadcastEvent) return;
+    broadcastEvent('customization_sync', {
+      senderId: callerId ?? 'local',
+      ts: Date.now(),
+      patch,
+    });
+  };
+
+  const handleUpdateSlot = (slotIndex: number, next: FramePlacement) => {
+    const box = frameBoxes.find((b) => b.slotIndex === slotIndex);
+    // Enforce locked photo assignment on Heart Guide while allowing zoom & pan inside each frame
+    const sanitizedNext: FramePlacement = capabilities.canReassignOrRemovePhotos
+      ? next
+      : {
+          ...next,
+          photoKey: box?.defaultPhotoKey ?? next.photoKey,
+        };
+    setCustomization((prev) => ({
+      ...prev,
+      framePlacements: {
+        ...(prev.framePlacements ?? {}),
+        [slotIndex]: sanitizedNext,
+      },
+    }));
+    emitSyncPatch({ framePlacements: { [slotIndex]: sanitizedNext } });
+  };
+
+  const handleSwapSlots = (fromSlot: number, toSlot: number) => {
+    if (!capabilities.canReassignOrRemovePhotos) return;
+    const fromBox = frameBoxes.find((b) => b.slotIndex === fromSlot);
+    const toBox = frameBoxes.find((b) => b.slotIndex === toSlot);
+    const currentPlacements = customization.framePlacements ?? {};
+    const fromPlacement: FramePlacement = currentPlacements[fromSlot] ?? {
+      photoKey: fromBox?.assignedPhotoKey ?? fromBox?.defaultPhotoKey ?? null,
+      offsetX: 0,
+      offsetY: 0,
+      zoom: 1,
+    };
+    const toPlacement: FramePlacement = currentPlacements[toSlot] ?? {
+      photoKey: toBox?.assignedPhotoKey ?? toBox?.defaultPhotoKey ?? null,
+      offsetX: 0,
+      offsetY: 0,
+      zoom: 1,
+    };
+
+    const swapped = {
+      [fromSlot]: toPlacement,
+      [toSlot]: fromPlacement,
+    };
+    setCustomization((prev) => ({
+      ...prev,
+      framePlacements: {
+        ...(prev.framePlacements ?? {}),
+        ...swapped,
+      },
+    }));
+    emitSyncPatch({ framePlacements: swapped });
+  };
+
+  const handleResetAllPlacements = () => {
+    setCustomization((prev) => ({
+      ...prev,
+      framePlacements: {},
+    }));
+    emitSyncPatch({ framePlacements: {} });
+  };
+
   useEffect(() => {
     saveSessionCustomization(session.invitation_token, {
       ...customization,
+      layoutId: capabilities.canEditFrameLayout ? customization.layoutId : undefined,
+      arrangement: capabilities.canEditFrameLayout
+        ? customization.arrangement
+        : 'side-by-side',
       templateId: selectedTemplateId,
     });
-  }, [session.invitation_token, customization, selectedTemplateId]);
+  }, [
+    session.invitation_token,
+    customization,
+    selectedTemplateId,
+    capabilities.canEditFrameLayout,
+  ]);
 
   const handleSelectTemplate = (newId: TemplateId) => {
     const nextTpl = getTemplateById(newId);
@@ -135,7 +311,9 @@ export function CollageResultView({
       textColor: '',
       fontStyle: nextTpl.fontStyle,
       borderThickness: nextTpl.borderThickness,
-      arrangement: nextTpl.defaultArrangement,
+      arrangement: capabilities.canEditFrameLayout
+        ? nextTpl.defaultArrangement
+        : 'side-by-side',
     }));
   };
 
@@ -179,9 +357,10 @@ export function CollageResultView({
         if (cancelled) return;
         setCollageDataUrl(composed.dataUrl);
         setCollageBlob(composed.blob);
+        setFrameBoxes(composed.frameBoxes);
         setIsComposing(false);
 
-        if (!result) {
+        if (!result && !isLocalSession) {
           try {
             await uploadAndSaveCollage(
               session.id,
@@ -213,12 +392,14 @@ export function CollageResultView({
     session.id,
     session.invitation_token,
     session.photo_count,
+    session.photo_style,
     session.completed_at,
     session.created_at,
     template,
     selectedTemplateId,
     customization,
     result,
+    isLocalSession,
   ]);
 
   const handleDownload = () => {
@@ -278,38 +459,34 @@ export function CollageResultView({
     }));
   };
 
-  const categoryTemplates = PHOTOBOOTH_TEMPLATES.filter(
+  const activeLayout = getPhotoLayoutById(customization.layoutId);
+  const categoryTemplates = compatibleTemplates.filter(
     (t) => t.category === designCategory
   );
+  const isHeartStyle =
+    session.photo_style === 'together-heart' ||
+    session.photo_style === 'guided-heart-pose';
+  const previewRows = Array.from({ length: session.photo_count }, (_, i) => i);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="grid gap-8 lg:grid-cols-[1fr_400px] lg:items-start">
-        {/* Left: Live Rendered Canvas Preview (100% matches downloaded PNG) */}
-        <div className="flex flex-col items-center justify-center border border-[var(--color-hairline)] bg-[var(--color-stone-warm)]/60 p-5 sm:p-10">
-          {isComposing && !collageDataUrl ? (
-            <div className="flex min-h-[440px] flex-col items-center justify-center gap-3 text-center">
-              <RefreshCw className="h-6 w-6 animate-spin text-[var(--color-ink)]" />
-              <p className="font-serif text-2xl text-[var(--color-ink)]">
-                Combining your photos…
-              </p>
-              <p className="text-sm text-[var(--color-ink-muted)]">
-                Rendering {template.name} for {creator?.display_name} &amp;{' '}
-                {guest?.display_name}
-              </p>
-            </div>
-          ) : composeError ? (
-            <div className="py-16 text-center">
-              <p className="text-sm text-red-700">{composeError}</p>
-            </div>
-          ) : collageDataUrl ? (
-            <img
-              src={collageDataUrl}
-              alt={`Collaborative photobooth collage for ${creator?.display_name} and ${guest?.display_name}`}
-              className="max-h-[78vh] w-auto max-w-full border border-black/10 object-contain"
-            />
-          ) : null}
-        </div>
+        {/* Left: Interactive Photo Tray + Live Rendered Canvas Preview (100% matches downloaded PNG) */}
+        <InteractiveCollageEditor
+          creatorName={creator?.display_name ?? 'Creator'}
+          guestName={guest?.display_name ?? 'Friend'}
+          trayPhotos={trayPhotos}
+          collageDataUrl={collageDataUrl}
+          frameBoxes={frameBoxes}
+          framePlacements={customization.framePlacements ?? {}}
+          isComposing={isComposing}
+          composeError={composeError}
+          interactive={stage === 'template'}
+          canReassignFrames={capabilities.canReassignOrRemovePhotos}
+          onUpdateSlot={handleUpdateSlot}
+          onSwapSlots={handleSwapSlots}
+          onResetAllPlacements={handleResetAllPlacements}
+        />
 
         {/* Right: Step 4 (Templates) -> Step 5 (Add Text) -> Step 6 (Final Result) */}
         <aside className="flex flex-col gap-5 border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6">
@@ -324,19 +501,60 @@ export function CollageResultView({
             <h1 className="mt-1 font-serif text-3xl text-[var(--color-ink)]">
               {creator?.display_name} &amp; {guest?.display_name}
             </h1>
-            <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-              {template.name} · {session.photo_count * 2} frames combined
-            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <p className="text-sm text-[var(--color-ink-muted)]">
+                {activeLayout ? `${activeLayout.name} (${activeLayout.sizeLabel}) · ` : ''}
+                {template.name} · {totalFrames} Frames · {session.photo_count} Photos Each
+              </p>
+              {capabilities.isHeartGuide && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--color-ink)]">
+                  <Lock className="h-2.5 w-2.5" />
+                  Locked
+                </span>
+              )}
+            </div>
           </div>
 
           {/* STEP 4 — CUSTOMIZE TEMPLATES */}
           {stage === 'template' && (
             <div className="space-y-4">
-              <div
-                className="flex flex-wrap gap-1.5"
-                role="tablist"
-                aria-label="Template categories"
-              >
+              {/* Heart Guide Layout Lock Notice OR 12+ Print Layout Gallery */}
+              {capabilities.isHeartGuide ? (
+                <div className="border border-[var(--color-hairline)] bg-[var(--color-surface)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-ink)]">
+                      <Lock className="h-3.5 w-3.5" />
+                      Heart Guide Frame Layout
+                    </span>
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Locked · {totalFrames} Frames
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-ink-muted)]">
+                    Heart Guide layout is locked to preserve the shared heart composition. You can still customize colors, backgrounds, text, and photos.
+                  </p>
+                </div>
+              ) : (
+                <LayoutGallery
+                  totalPhotos={totalFrames}
+                  selectedLayoutId={customization.layoutId}
+                  photoStyle={session.photo_style}
+                  cornerRadius={customization.cornerRadius}
+                  onSelectLayout={(layoutId) =>
+                    setCustomization((prev) => ({ ...prev, layoutId }))
+                  }
+                />
+              )}
+
+              <div className="border-t border-[var(--color-hairline)] pt-4">
+                <span className="mb-2 block text-xs font-medium text-[var(--color-ink-muted)]">
+                  Paper &amp; Aesthetic Theme
+                </span>
+                <div
+                  className="flex flex-wrap gap-1.5"
+                  role="tablist"
+                  aria-label="Template categories"
+                >
                 {TEMPLATE_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
@@ -354,29 +572,71 @@ export function CollageResultView({
                   </button>
                 ))}
               </div>
+              </div>
 
-              <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1">
+              <div className="flex items-center justify-between border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3 py-2 text-xs">
+                <span className="font-medium text-[var(--color-ink)]">
+                  {isHeartStyle ? 'Heart Layout' : 'Session Layout'}: {totalFrames} Frames
+                </span>
+                <span className="font-mono text-[11px] text-[var(--color-ink-muted)]">
+                  {session.photo_count} Photos Each
+                </span>
+              </div>
+
+              <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1">
                 {categoryTemplates.map((tpl) => {
                   const active = tpl.id === selectedTemplateId;
+                  const isPolaroid = tpl.borderStyle === 'polaroid';
                   return (
                     <button
                       key={tpl.id}
                       type="button"
                       onClick={() => handleSelectTemplate(tpl.id)}
-                      className={`flex items-center justify-between border p-2.5 text-left transition-colors ${
+                      className={`flex items-center justify-between gap-3 border p-2.5 text-left transition-colors ${
                         active
                           ? 'border-[var(--color-ink)] bg-[var(--color-stone-warm)]/60 ring-1 ring-[var(--color-ink)]'
                           : 'border-[var(--color-hairline)] bg-[var(--color-surface)] hover:border-[var(--color-ink-muted)]'
                       }`}
                     >
-                      <div className="min-w-0 pr-2">
-                        <p className="truncate text-sm font-medium text-[var(--color-ink)]">
-                          {tpl.name}
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--color-ink-muted)]">
-                          {tpl.borderStyle.replace('-', ' ')} ·{' '}
-                          {tpl.backgroundTexture.replace('-', ' ')}
-                        </p>
+                      <div className="flex min-w-0 items-center gap-3">
+                        {/* Dynamic Mini Frame Preview (4, 6, or 8 slots) */}
+                        <div
+                          className="shrink-0 p-1.5"
+                          style={{
+                            backgroundColor: tpl.backgroundColor,
+                            border: `1px solid ${tpl.borderColor}`,
+                          }}
+                          aria-hidden="true"
+                        >
+                          <div
+                            className={`grid grid-cols-2 ${
+                              session.photo_style === 'together-heart' ? 'gap-[1px]' : 'gap-[2px]'
+                            }`}
+                          >
+                            {previewRows.map((rowIdx) =>
+                              [0, 1].map((colIdx) => (
+                                <span
+                                  key={`${tpl.id}-slot-${rowIdx}-${colIdx}`}
+                                  className="block h-2.5 w-3"
+                                  style={{
+                                    backgroundColor: isPolaroid ? tpl.frameColor : tpl.surfaceColor,
+                                    border: `1px solid ${tpl.borderColor}`,
+                                  }}
+                                />
+                              ))
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-[var(--color-ink)]">
+                            {tpl.name}
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--color-ink-muted)]">
+                            {totalFrames} Frames · {session.photo_count} Each ·{' '}
+                            {tpl.borderStyle.replace('-', ' ')}
+                          </p>
+                        </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         {tpl.swatchColors.map((hex, i) => (
@@ -394,33 +654,102 @@ export function CollageResultView({
 
               {/* Arrangement & Frame options */}
               <div className="space-y-3 border-t border-[var(--color-hairline)] pt-4">
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
-                    Photo Arrangement
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'side-by-side', label: 'Side by Side' },
-                        { id: 'interleaved', label: 'Alternating' },
-                        { id: 'stacked', label: 'Stacked' },
-                      ] as { id: PhotoArrangement; label: string }[]
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          setCustomization((prev) => ({ ...prev, arrangement: opt.id }))
-                        }
-                        className={`border px-2 py-2 text-xs font-medium transition-colors ${
-                          customization.arrangement === opt.id
-                            ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
-                            : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                {capabilities.canEditFrameLayout && !activeLayout && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
+                      Photo Arrangement
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'side-by-side', label: 'Side by Side' },
+                          { id: 'interleaved', label: 'Alternating' },
+                          { id: 'stacked', label: 'Stacked' },
+                        ] as { id: PhotoArrangement; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setCustomization((prev) => ({ ...prev, arrangement: opt.id }))
+                          }
+                          className={`border px-2 py-2 text-xs font-medium transition-colors ${
+                            customization.arrangement === opt.id
+                              ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
+                              : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className={`grid gap-3 ${capabilities.canEditFrameLayout ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {capabilities.canEditFrameLayout && (
+                    <div>
+                      <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
+                        Photo Spacing
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'tight', label: 'S' },
+                            { id: 'balanced', label: 'M' },
+                            { id: 'airy', label: 'L' },
+                          ] as { id: PhotoSpacing; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setCustomization((prev) => ({ ...prev, spacing: opt.id }))
+                            }
+                            className={`border py-1.5 text-xs font-medium ${
+                              customization.spacing === opt.id
+                                ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
+                                : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
+                      Corner Radius
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'none', label: 'Sharp' },
+                          { id: 'subtle', label: 'Soft' },
+                          { id: 'rounded', label: 'Round' },
+                        ] as { id: CornerRadius; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setCustomization((prev) => ({
+                              ...prev,
+                              cornerRadius: opt.id,
+                            }))
+                          }
+                          className={`border py-1.5 text-[11px] font-medium ${
+                            customization.cornerRadius === opt.id
+                              ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
+                              : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -489,6 +818,47 @@ export function CollageResultView({
                         );
                       })}
                     </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-medium text-[var(--color-ink-muted)]">
+                      Border Color
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--color-ink-muted)]">
+                      {TEXT_COLOR_SWATCHES.find(
+                        (s) => s.value === (customization.borderColor ?? '')
+                      )?.label ?? 'Template Default'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Border color">
+                    {TEXT_COLOR_SWATCHES.map((swatch) => {
+                      const active = (customization.borderColor ?? '') === swatch.value;
+                      return (
+                        <button
+                          key={`border-${swatch.label}`}
+                          type="button"
+                          title={`Border: ${swatch.label}`}
+                          aria-label={`Border color ${swatch.label}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setCustomization((prev) => ({
+                              ...prev,
+                              borderColor: swatch.value,
+                            }))
+                          }
+                          className={`h-7 w-7 rounded-full border transition-transform ${
+                            active
+                              ? 'scale-110 border-[var(--color-ink)] ring-2 ring-[var(--color-ink)] ring-offset-2 ring-offset-[var(--color-surface-subtle)]'
+                              : 'border-[var(--color-ink)]/30 hover:scale-105'
+                          }`}
+                          style={{
+                            backgroundColor: swatch.value || template.borderColor,
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
               </div>

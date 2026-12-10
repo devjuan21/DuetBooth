@@ -10,7 +10,14 @@ import type {
   PhotoboothResult,
   PhotoboothSession,
   SessionStatePayload,
+  TemplateCustomization,
 } from '../types/photobooth';
+
+export interface CustomizationSyncPatch {
+  senderId: string;
+  ts: number;
+  patch: Partial<TemplateCustomization>;
+}
 
 export interface UsePhotoboothSessionReturn {
   loading: boolean;
@@ -29,6 +36,7 @@ export interface UsePhotoboothSessionReturn {
   peerDisconnected: boolean;
   refresh: () => Promise<void>;
   broadcastEvent: (event: string, payload?: Record<string, unknown>) => void;
+  remoteCustomizationPatch: CustomizationSyncPatch | null;
 }
 
 export function usePhotoboothSession(
@@ -45,6 +53,8 @@ export function usePhotoboothSession(
   const [peerOnline, setPeerOnline] = useState(false);
   const [invitationOpened, setInvitationOpened] = useState(false);
   const [peerDisconnected, setPeerDisconnected] = useState(false);
+  const [remoteCustomizationPatch, setRemoteCustomizationPatch] =
+    useState<CustomizationSyncPatch | null>(null);
   const wasPeerOnlineRef = useRef(false);
 
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
@@ -165,6 +175,12 @@ export function usePhotoboothSession(
       .on('broadcast', { event: 'invitation_opened' }, () => {
         setInvitationOpened(true);
       })
+      .on('broadcast', { event: 'customization_sync' }, ({ payload }) => {
+        const data = payload as CustomizationSyncPatch | undefined;
+        if (!data || !data.patch) return;
+        if (callerId && data.senderId === callerId) return;
+        setRemoteCustomizationPatch(data);
+      })
       .on('presence', { event: 'sync' }, () => {
         const presenceState = channel.presenceState();
         const keys = Object.keys(presenceState);
@@ -239,5 +255,6 @@ export function usePhotoboothSession(
     peerDisconnected,
     refresh,
     broadcastEvent,
+    remoteCustomizationPatch,
   };
 }

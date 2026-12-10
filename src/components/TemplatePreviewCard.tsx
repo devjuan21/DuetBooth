@@ -1,11 +1,13 @@
 import { Check, Sparkles, Heart } from 'lucide-react';
-import type { PhotoboothTemplate } from '../types/photobooth';
+import type { FrameCount, PhotoboothTemplate, PhotoStyleId } from '../types/photobooth';
 
 interface TemplatePreviewCardProps {
   template: PhotoboothTemplate;
   selected?: boolean;
   onSelect?: () => void;
   compact?: boolean;
+  frameCount?: FrameCount;
+  photoStyle?: PhotoStyleId;
 }
 
 function getPreviewBackgroundStyle(template: PhotoboothTemplate): React.CSSProperties {
@@ -55,9 +57,13 @@ export function TemplatePreviewCard({
   selected = false,
   onSelect,
   compact = false,
+  frameCount = 6,
+  photoStyle = 'free-style',
 }: TemplatePreviewCardProps) {
-  const slots = [0, 1, 2];
+  const photosPerPerson = Math.max(1, Math.floor(frameCount / 2));
+  const slots = Array.from({ length: photosPerPerson }, (_, i) => i);
   const isPolaroid = template.borderStyle === 'polaroid';
+  const isHeartStyle = photoStyle === 'together-heart' || photoStyle === 'guided-heart-pose';
 
   const content = (
     <div
@@ -74,7 +80,9 @@ export function TemplatePreviewCard({
         }`}
       >
         <div
-          className="relative w-full max-w-[168px] px-3 py-3.5 transition-transform duration-300 group-hover:-translate-y-0.5"
+          className={`relative w-full px-3 py-3 transition-transform duration-300 group-hover:-translate-y-0.5 ${
+            frameCount === 8 ? 'max-w-[144px]' : frameCount === 4 ? 'max-w-[176px]' : 'max-w-[164px]'
+          }`}
           style={getPreviewBackgroundStyle(template)}
         >
           {/* Gold-foil or double-rule inner border */}
@@ -127,7 +135,9 @@ export function TemplatePreviewCard({
           {/* 2-column mini dual frames */}
           <div
             className={`grid grid-cols-2 ${
-              template.spacing === 'tight'
+              photoStyle === 'together-heart'
+                ? 'gap-0.5'
+                : template.spacing === 'tight'
                 ? 'gap-1'
                 : template.spacing === 'airy'
                 ? 'gap-2'
@@ -253,6 +263,7 @@ export function TemplatePreviewCard({
             ))}
           </div>
           <span className="font-mono text-[10px] uppercase leading-none tracking-wider text-[var(--color-ink-muted)]">
+            {isHeartStyle ? `${frameCount}F Heart · ` : `${frameCount}F · `}
             {template.category}
           </span>
         </div>

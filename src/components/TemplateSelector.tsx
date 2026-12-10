@@ -1,28 +1,37 @@
 import { useState } from 'react';
 import {
+  getTemplatesForFrameCount,
   PHOTOBOOTH_TEMPLATES,
   TEMPLATE_CATEGORIES,
 } from '../templates/photoboothTemplates';
-import type { TemplateCategory, TemplateId } from '../types/photobooth';
+import type { FrameCount, PhotoStyleId, TemplateCategory, TemplateId } from '../types/photobooth';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
 interface TemplateSelectorProps {
   selectedId?: TemplateId;
   onSelect?: (id: TemplateId) => void;
   compact?: boolean;
+  frameCount?: FrameCount;
+  photoStyle?: PhotoStyleId;
 }
 
 export function TemplateSelector({
   selectedId,
   onSelect,
   compact = false,
+  frameCount = 6,
+  photoStyle = 'free-style',
 }: TemplateSelectorProps) {
   const [activeCategory, setActiveCategory] = useState<TemplateCategory | 'all'>('all');
 
+  const compatibleTemplates = frameCount
+    ? getTemplatesForFrameCount(frameCount)
+    : PHOTOBOOTH_TEMPLATES;
+
   const filteredTemplates =
     activeCategory === 'all'
-      ? PHOTOBOOTH_TEMPLATES
-      : PHOTOBOOTH_TEMPLATES.filter((t) => t.category === activeCategory);
+      ? compatibleTemplates
+      : compatibleTemplates.filter((t) => t.category === activeCategory);
 
   const activeCategoryMeta = TEMPLATE_CATEGORIES.find((c) => c.id === activeCategory);
 
@@ -41,7 +50,7 @@ export function TemplateSelector({
               : 'border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
           }`}
         >
-          All ({PHOTOBOOTH_TEMPLATES.length})
+          All ({compatibleTemplates.length})
         </button>
 
         {TEMPLATE_CATEGORIES.map((cat) => {
@@ -84,6 +93,8 @@ export function TemplateSelector({
             key={tpl.id}
             template={tpl}
             compact={compact}
+            frameCount={frameCount}
+            photoStyle={photoStyle}
             selected={selectedId === tpl.id}
             onSelect={onSelect ? () => onSelect(tpl.id) : undefined}
           />

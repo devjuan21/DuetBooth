@@ -1,0 +1,43 @@
+<svg viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .mark-stroke {
+      stroke: #1C1B19;
+    }
+    .mark-fill {
+      fill: #F7F4EF;
+    }
+    @media (prefers-color-scheme: dark) {
+      .mark-stroke {
+        stroke: #F3EFE8;
+      }
+      .mark-fill {
+        fill: #141312;
+      }
+    }
+  </style>
+  <rect
+    x="2"
+    y="4"
+    width="14"
+    height="20"
+    rx="1.5"
+    class="mark-stroke"
+    stroke-width="1.8"
+  />
+  <rect
+    x="12"
+    y="4"
+    width="14"
+    height="20"
+    rx="1.5"
+    class="mark-fill mark-stroke"
+    stroke-width="1.8"
+  />
+  <circle cx="19" cy="12" r="3" class="mark-stroke" stroke-width="1.7" />
+  <path
+    d="M14.5 20.5H23.5"
+    class="mark-stroke"
+    stroke-width="1.7"
+    stroke-linecap="round"
+  />
+</svg>

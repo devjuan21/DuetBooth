@@ -1,4 +1,6 @@
 import type {
+  FrameCount,
+  PhotoCount,
   PhotoboothTemplate,
   TemplateCategory,
   TemplateId,
@@ -36,7 +38,11 @@ export const TEMPLATE_CATEGORIES: {
   },
 ];
 
-export const PHOTOBOOTH_TEMPLATES: PhotoboothTemplate[] = [
+type RawPhotoboothTemplate = Omit<PhotoboothTemplate, 'supportedFrameCounts'> & {
+  supportedFrameCounts?: FrameCount[];
+};
+
+const RAW_PHOTOBOOTH_TEMPLATES: RawPhotoboothTemplate[] = [
   // === A. MINIMALIST COLLECTION ===
   {
     id: 'minimalist-white',
@@ -663,6 +669,29 @@ export const PHOTOBOOTH_TEMPLATES: PhotoboothTemplate[] = [
     swatchColors: ['#EFE6D8', '#B8CCB7', '#2E2620'],
   },
 ];
+
+export const PHOTOBOOTH_TEMPLATES: PhotoboothTemplate[] =
+  RAW_PHOTOBOOTH_TEMPLATES.map((template) => ({
+    ...template,
+    supportedFrameCounts: template.supportedFrameCounts ?? [4, 6, 8],
+  }));
+
+export function getRequiredFrameCount(photoCount: PhotoCount): FrameCount {
+  return (photoCount * 2) as FrameCount;
+}
+
+export function isTemplateCompatible(
+  template: PhotoboothTemplate,
+  frameCount: FrameCount
+): boolean {
+  return template.supportedFrameCounts.includes(frameCount);
+}
+
+export function getTemplatesForFrameCount(
+  frameCount: FrameCount
+): PhotoboothTemplate[] {
+  return PHOTOBOOTH_TEMPLATES.filter((t) => isTemplateCompatible(t, frameCount));
+}
 
 export const TEMPLATE_MAP: Record<TemplateId, PhotoboothTemplate> =
   PHOTOBOOTH_TEMPLATES.reduce((acc, template) => {

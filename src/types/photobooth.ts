@@ -1,6 +1,44 @@
 export type PhotoCount = 2 | 3 | 4;
 
-export type PhotoStyleId = 'free-style' | 'guided-heart-pose';
+export type BoothMode = 'in-person' | 'online';
+
+export type FrameCount = 4 | 6 | 8;
+
+export type LayoutId =
+  // 2x6 Vertical Strips (1:3 per strip)
+  | 'strip-2-footer'
+  | 'layout-a'
+  | 'layout-b'
+  | 'layout-c'
+  | 'layout-d'
+  // 4x6 Landscape (3:2 horizontal)
+  | 'layout-e'
+  | 'layout-f'
+  | 'landscape-left-hero-4'
+  | 'landscape-grid-6'
+  | 'landscape-editorial-6'
+  | 'landscape-grid-8'
+  | 'landscape-editorial-8'
+  | 'layout-g'
+  | 'layout-h'
+  | 'layout-i'
+  | 'layout-j'
+  | 'layout-l'
+  // 4x6 Portrait (2:3 vertical)
+  | 'layout-k'
+  | 'portrait-stack-3'
+  | 'portrait-stack-4'
+  | 'portrait-editorial-4'
+  | 'portrait-grid-6'
+  | 'portrait-editorial-6'
+  | 'portrait-grid-8'
+  | 'portrait-editorial-8';
+
+export type LayoutCategory = '2x6-strip' | '4x6-landscape' | '4x6-portrait';
+
+export type CornerRadius = 'none' | 'subtle' | 'rounded';
+
+export type PhotoStyleId = 'free-style' | 'together-heart' | 'guided-heart-pose';
 
 export type SessionStatus =
   | 'created'
@@ -160,6 +198,7 @@ export interface PhotoboothTemplate {
   category: TemplateCategory;
   name: string;
   subtitle: string;
+  supportedFrameCounts: FrameCount[];
   backgroundColor: string;
   surfaceColor: string;
   frameColor: string;
@@ -178,12 +217,38 @@ export interface PhotoboothTemplate {
   swatchColors: [string, string, string];
 }
 
+export interface FramePlacement {
+  /** Assigned photo key ('creator:0', 'guest:1', etc.), or null when explicitly removed */
+  photoKey: string | null;
+  /** Normalized horizontal pan offset in [-1, 1] (0 = centered) */
+  offsetX: number;
+  /** Normalized vertical pan offset in [-1, 1] (0 = centered) */
+  offsetY: number;
+  /** Zoom multiplier in [1, 3] (1 = cover-fit) */
+  zoom: number;
+}
+
+export interface ComposedFrameBox {
+  slotIndex: number;
+  /** Normalized 0..1 box relative to exported canvasWidth x canvasHeight */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  defaultPhotoKey: string | null;
+  assignedPhotoKey: string | null;
+}
+
 export interface TemplateCustomization {
   templateId?: TemplateId;
+  layoutId?: LayoutId;
   backgroundColor?: string;
+  borderColor?: string;
+  cornerRadius?: CornerRadius;
   arrangement?: PhotoArrangement;
   spacing?: PhotoSpacing;
   borderThickness?: BorderThickness;
+  framePlacements?: Record<number, FramePlacement>;
   caption?: string;
   message?: string;
   customNames?: string;

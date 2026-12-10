@@ -1,4 +1,5 @@
 import type {
+  BoothMode,
   ParticipantRole,
   PhotoCount,
   TemplateCustomization,
@@ -8,6 +9,24 @@ import type {
 const SECRET_PREFIX = 'duetbooth_secret_';
 const CUSTOM_PREFIX = 'duetbooth_custom_';
 const HISTORY_KEY = 'duetbooth_session_history';
+const BOOTH_MODE_KEY = 'duetbooth_booth_mode';
+
+export function saveBoothMode(mode: BoothMode): void {
+  try {
+    sessionStorage.setItem(BOOTH_MODE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSavedBoothMode(): BoothMode | null {
+  try {
+    const val = sessionStorage.getItem(BOOTH_MODE_KEY);
+    return val === 'in-person' || val === 'online' ? val : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface SavedSessionEntry {
   invitationToken: string;

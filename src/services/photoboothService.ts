@@ -4,6 +4,11 @@ import {
   saveParticipantSecret,
   saveSessionToHistory,
 } from '../lib/sessionStorage';
+import {
+  isHeartGuideAvailable,
+  isHeartGuideStyle,
+  sanitizePhotoStyleForCount,
+} from '../templates/heartLayout';
 import type {
   ParticipantRole,
   ParticipantStatus,
@@ -35,6 +40,12 @@ export async function createPhotoboothSession(
   const client = requireSupabase();
   await ensureAnonymousAuth();
 
+  if (isHeartGuideStyle(photoStyle) && !isHeartGuideAvailable(photoCount)) {
+    throw new Error(
+      'Heart Guide is available only for 2 or 3 photos per person.'
+    );
+  }
+
   let { data, error } = await client.rpc('create_photobooth_session', {
     p_creator_name: creatorName.trim(),
     p_template_id: templateId,
@@ -61,6 +72,12 @@ export async function createPhotoboothSession(
     ...(data.session as PhotoboothSession),
     photo_style: (data.session as PhotoboothSession).photo_style ?? photoStyle,
   };
+
+  if (session.photo_count !== photoCount) {
+    throw new Error(
+      `Database session photo_count mismatch (expected ${photoCount}, database returned ${session.photo_count}). Please run the updated supabase/migrations/004_together_heart.sql in your Supabase SQL Editor.`
+    );
+  }
   const secret = data.participant_secret as string;
   const participantId = data.participant.id as string;
 
@@ -109,7 +126,20 @@ export async function fetchSessionByToken(
     return { ok: false, code, message: messages[code] };
   }
 
-  return { ok: true, data: data as SessionStatePayload };
+  const payload = data as SessionStatePayload;
+  return {
+    ok: true,
+    data: {
+      ...payload,
+      session: {
+        ...payload.session,
+        photo_style: sanitizePhotoStyleForCount(
+          payload.session.photo_style,
+          payload.session.photo_count
+        ),
+      },
+    },
+  };
 }
 
 export async function joinPhotoboothSession(
