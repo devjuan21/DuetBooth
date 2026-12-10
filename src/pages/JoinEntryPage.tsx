@@ -41,7 +41,7 @@ export function JoinEntryPage() {
       <Navbar />
 
       <main className="mx-auto w-full max-w-lg flex-1 px-4 py-16 sm:px-6">
-        <div className="border border-[var(--color-hairline)] bg-white/80 p-6 sm:p-8">
+        <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6 sm:p-8">
           <h1 className="font-serif text-4xl text-[var(--color-ink)]">
             Join a Session
           </h1>
@@ -66,7 +66,7 @@ export function JoinEntryPage() {
                   setInput(e.target.value);
                   setError(null);
                 }}
-                className="h-11 w-full border border-[var(--color-hairline)] bg-white px-3.5 text-sm text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+                className="h-11 w-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3.5 text-sm text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
               />
               {error && <p className="mt-1.5 text-xs text-red-700">{error}</p>}
             </div>

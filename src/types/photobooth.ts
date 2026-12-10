@@ -1,5 +1,7 @@
 export type PhotoCount = 2 | 3 | 4;
 
+export type PhotoStyleId = 'free-style' | 'guided-heart-pose';
+
 export type SessionStatus =
   | 'created'
   | 'awaiting_guest'
@@ -25,6 +27,7 @@ export interface PhotoboothSession {
   creator_name: string;
   template_id: TemplateId;
   photo_count: PhotoCount;
+  photo_style?: PhotoStyleId;
   status: SessionStatus;
   created_at: string;
   expires_at: string;
@@ -67,50 +70,129 @@ export interface SessionStatePayload {
   caller_id: string | null;
 }
 
+export type TemplateCategory =
+  | 'minimalist'
+  | 'vintage'
+  | 'romantic'
+  | 'premium'
+  | 'cute';
+
 export type TemplateId =
-  | 'classic-retro'
-  | 'pastel-aesthetic'
+  // Minimalist
   | 'minimalist-white'
-  | 'vintage-film'
+  | 'warm-ivory'
+  | 'cream-aesthetic'
+  | 'soft-beige'
   | 'black-and-white'
-  | 'cute-scrapbook'
-  | 'modern-polaroid';
+  | 'clean-editorial'
+  // Vintage
+  | 'vintage-film'
+  | 'classic-retro'
+  | 'old-photograph'
+  | 'warm-brown'
+  | 'faded-vintage'
+  | 'modern-polaroid'
+  // Romantic
+  | 'pastel-aesthetic'
+  | 'dusty-rose'
+  | 'soft-lavender'
+  | 'romantic-floral'
+  | 'pastel-hearts'
+  | 'love-letter'
+  // Premium
+  | 'champagne-gold'
+  | 'luxury-black'
+  | 'elegant-marble'
+  | 'pearl-white'
+  // Cute Aesthetic
+  | 'pastel-blue'
+  | 'butter-yellow'
+  | 'soft-mint'
+  | 'pink-gingham'
+  | 'tiny-stars'
+  | 'cute-scrapbook';
 
 export type BorderStyle =
   | 'sharp'
   | 'soft'
   | 'film-sprocket'
   | 'polaroid'
-  | 'corner-mount';
+  | 'corner-mount'
+  | 'double-rule';
+
+export type BackgroundTexture =
+  | 'smooth'
+  | 'paper-grain'
+  | 'film-grain'
+  | 'linen'
+  | 'marble'
+  | 'gingham'
+  | 'stationery'
+  | 'pearl-sheen';
+
+export type DecorativeElement =
+  | 'none'
+  | 'sprockets'
+  | 'corner-mounts'
+  | 'hairline-frame'
+  | 'gold-foil'
+  | 'botanical'
+  | 'hearts'
+  | 'stars'
+  | 'washi-tape';
 
 export type PhotoSpacing = 'tight' | 'balanced' | 'airy';
 
 export type PhotoArrangement = 'side-by-side' | 'interleaved' | 'stacked';
 
+export type FontStyle = 'serif' | 'sans' | 'mono' | 'handwritten';
+
+export type FontSize = 'small' | 'medium' | 'large';
+
+export type TextAlignment = 'left' | 'center' | 'right';
+
+export type TextPosition = 'bottom' | 'top';
+
+export type BorderThickness = 'thin' | 'standard' | 'thick';
+
 export interface PhotoboothTemplate {
   id: TemplateId;
+  category: TemplateCategory;
   name: string;
   subtitle: string;
   backgroundColor: string;
   surfaceColor: string;
+  frameColor: string;
   textColor: string;
   mutedTextColor: string;
   accentColor: string;
   borderColor: string;
   borderStyle: BorderStyle;
+  borderThickness: BorderThickness;
+  backgroundTexture: BackgroundTexture;
   spacing: PhotoSpacing;
   defaultArrangement: PhotoArrangement;
-  photoFilter: 'none' | 'grayscale' | 'warm-film' | 'soft-pastel';
-  decorativeElements: 'none' | 'sprockets' | 'corner-mounts' | 'hairline-frame' | 'washi-tape';
-  fontStyle: 'serif' | 'sans' | 'mono';
+  photoFilter: 'none' | 'grayscale' | 'warm-film' | 'soft-pastel' | 'faded-vintage';
+  decorativeElements: DecorativeElement;
+  fontStyle: FontStyle;
   swatchColors: [string, string, string];
 }
 
 export interface TemplateCustomization {
+  templateId?: TemplateId;
   backgroundColor?: string;
   arrangement?: PhotoArrangement;
   spacing?: PhotoSpacing;
+  borderThickness?: BorderThickness;
   caption?: string;
+  message?: string;
+  customNames?: string;
+  showDate?: boolean;
+  fontStyle?: FontStyle;
+  fontSize?: FontSize;
+  textAlign?: TextAlignment;
+  textPosition?: TextPosition;
+  textColor?: string;
 }
 
 export interface CapturedPhoto {

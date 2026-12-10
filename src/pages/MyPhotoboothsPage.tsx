@@ -95,7 +95,7 @@ export function MyPhotoboothsPage() {
             <span>Checking live session status…</span>
           </div>
         ) : items.length === 0 ? (
-          <div className="mt-10 border border-[var(--color-hairline)] bg-white/70 p-10 text-center">
+          <div className="mt-10 border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-10 text-center">
             <FolderHeart className="mx-auto h-9 w-9 text-[var(--color-ink-muted)]" />
             <h2 className="mt-4 font-serif text-2xl text-[var(--color-ink)]">
               No photobooths yet
@@ -143,7 +143,7 @@ export function MyPhotoboothsPage() {
               return (
                 <div
                   key={item.invitationToken}
-                  className="flex flex-col justify-between border border-[var(--color-hairline)] bg-white/75 p-5"
+                  className="flex flex-col justify-between border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-5"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -153,9 +153,9 @@ export function MyPhotoboothsPage() {
                       <span
                         className={`px-2 py-0.5 font-mono text-[11px] ${
                           item.liveStatus === 'completed'
-                            ? 'bg-emerald-100 text-emerald-900'
+                            ? 'bg-[var(--color-success-bg)] text-[var(--color-success-text)]'
                             : item.liveStatus === 'unavailable'
-                            ? 'bg-stone-200 text-stone-700'
+                            ? 'bg-[var(--color-stone-warm)] text-[var(--color-ink-muted)]'
                             : 'bg-[var(--color-butter)] text-[var(--color-ink)]'
                         }`}
                       >

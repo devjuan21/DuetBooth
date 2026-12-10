@@ -53,10 +53,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             role="status"
             className={`pointer-events-auto flex items-start gap-2.5 border px-4 py-3 text-sm shadow-sm transition-all duration-200 ${
               toast.tone === 'error'
-                ? 'border-red-300 bg-red-50 text-red-950'
+                ? 'border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger-text)]'
                 : toast.tone === 'success'
-                ? 'border-emerald-300 bg-[#F2F7F2] text-emerald-950'
-                : 'border-[var(--color-ink)]/20 bg-white text-[var(--color-ink)]'
+                ? 'border-[var(--color-success-border)] bg-[var(--color-success-bg)] text-[var(--color-success-text)]'
+                : 'border-[var(--color-hairline)] bg-[var(--color-surface-elevated)] text-[var(--color-ink)]'
             }`}
           >
             {toast.tone === 'error' ? (

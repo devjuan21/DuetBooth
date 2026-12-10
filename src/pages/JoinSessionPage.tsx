@@ -14,7 +14,7 @@ import {
   updateParticipantStatus,
   uploadAndSubmitPhotos,
 } from '../services/photoboothService';
-import { getTemplateById } from '../templates/photoboothTemplates';
+import { getPhotoStyleById } from '../templates/photoStyles';
 import type { CapturedPhoto } from '../types/photobooth';
 
 export function JoinSessionPage() {
@@ -41,10 +41,11 @@ export function JoinSessionPage() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const [capturedCount, setCapturedCount] = useState(0);
-  const [isReviewing, setIsReviewing] = useState(false);
+  const [liveCaptureCount, setLiveCaptureCount] = useState(0);
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<string | null>(null);
+  const [studioStage, setStudioStage] = useState<'template' | 'text' | 'result'>(
+    'template'
+  );
 
   const creator = participants.find((p) => p.participant_role === 'creator');
   const guest = participants.find((p) => p.participant_role === 'guest');
@@ -62,14 +63,14 @@ export function JoinSessionPage() {
   useEffect(() => {
     if (bothSubmitted && !readyNotifiedRef.current) {
       readyNotifiedRef.current = true;
-      showToast('Your collaborative photobooth is ready!', 'success');
+      showToast('Both sets are in! Choose your Polaroid template.', 'success');
     }
   }, [bothSubmitted, showToast]);
 
   const hasUnsavedPhotos =
     callerRole === 'guest' &&
     guest?.status !== 'submitted' &&
-    capturedCount > 0 &&
+    liveCaptureCount > 0 &&
     !isSubmitting;
 
   const handleGuardNavigation = useCallback(
@@ -83,9 +84,8 @@ export function JoinSessionPage() {
     [hasUnsavedPhotos]
   );
 
-  const handleProgressChange = useCallback((count: number, reviewing: boolean) => {
-    setCapturedCount(count);
-    setIsReviewing(reviewing);
+  const handleProgressChange = useCallback((count: number) => {
+    setLiveCaptureCount(count);
   }, []);
 
   const handleJoin = async (e: React.FormEvent) => {
@@ -113,7 +113,7 @@ export function JoinSessionPage() {
   };
 
   const handleConfirmPhotos = async (captured: CapturedPhoto[]) => {
-    if (!session) return;
+    if (!session || captured.length !== session.photo_count) return;
     setIsSubmitting(true);
     try {
       await uploadAndSubmitPhotos(
@@ -175,15 +175,21 @@ export function JoinSessionPage() {
     );
   }
 
-  // Both participants finished -> show final shared collage
+  // Both participants finished -> Step 4 (Customize Template) -> Step 5 (Add Text) -> Step 6 (Final Collage)
   if (bothSubmitted) {
     return (
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
-        <Navbar variant="result" />
+        <Navbar variant={studioStage === 'result' ? 'result' : 'waiting'} />
         <StepTracker
           steps={GUEST_STEPS}
-          currentStepId="result"
-          hint="Download or share your collaborative strip"
+          currentStepId={studioStage}
+          hint={
+            studioStage === 'template'
+              ? 'Pick a Polaroid design'
+              : studioStage === 'text'
+              ? 'Add optional text'
+              : 'Download or share your strip'
+          }
         />
         <div className="flex-1">
           <CollageResultView
@@ -192,6 +198,8 @@ export function JoinSessionPage() {
             photos={photos}
             result={result}
             signedUrls={signedUrls}
+            stage={studioStage}
+            onStageChange={setStudioStage}
           />
         </div>
         <Footer />
@@ -202,46 +210,45 @@ export function JoinSessionPage() {
   // Guest already submitted, waiting on creator
   if (callerRole === 'guest' && guest?.status === 'submitted') {
     return (
-      <div className="min-h-dvh bg-[var(--color-linen)] text-[var(--color-ink)]">
+      <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
         <Navbar variant="waiting" />
         <StepTracker
           steps={GUEST_STEPS}
-          currentStepId="review"
+          currentStepId="capture"
           hint={`Waiting for ${session.creator_name} to finish`}
         />
-        <main className="mx-auto max-w-lg px-4 py-20 text-center">
+        <main className="mx-auto max-w-lg flex-1 px-4 py-20 text-center">
           <Clock className="mx-auto h-9 w-9 animate-pulse text-[var(--color-ink)]" />
           <h1 className="mt-4 font-serif text-3xl text-[var(--color-ink)]">
             Waiting for {session.creator_name}…
           </h1>
           <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-            Your {session.photo_count} photos are uploaded. Your shared collage will
-            appear here automatically as soon as {session.creator_name} submits theirs.
+            Your {session.photo_count} photos are uploaded. Once {session.creator_name}{' '}
+            finishes, you can customize your shared Polaroid template together.
           </p>
         </main>
+        <Footer />
       </div>
     );
   }
 
-  // Guest already joined & authorized -> show CameraBooth
+  // Guest joined -> Step 2: Take Photos
   if (callerRole === 'guest' && guest) {
-    const stepId = isReviewing ? 'review' : 'capture';
     return (
-      <div className="min-h-dvh bg-[var(--color-linen)]">
+      <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
         <Navbar variant="camera" onGuardNavigation={handleGuardNavigation} />
         <StepTracker
           steps={GUEST_STEPS}
-          currentStepId={stepId}
-          hint={
-            isReviewing
-              ? 'Next: Submit your photos to generate the shared collage'
-              : `Take ${session.photo_count} frames to match ${session.creator_name}`
-          }
+          currentStepId="capture"
+          hint={`Capture ${session.photo_count} photos`}
         />
-        <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:px-8">
           <CameraBooth
             photoCount={session.photo_count}
             participantName={guest.display_name}
+            photoStyle={session.photo_style ?? 'free-style'}
+            confirmLabel="Submit Photos & Continue"
             onCameraReady={() => {
               void updateParticipantStatus(
                 session.invitation_token,
@@ -264,12 +271,12 @@ export function JoinSessionPage() {
             if (target) navigate(target);
           }}
         />
+        <Footer />
       </div>
     );
   }
 
   // Welcome screen for User 2 before joining
-  const template = getTemplateById(session.template_id);
   const creatorPhotos = photos.filter((p) => p.participant_id === creator?.id);
 
   return (
@@ -278,13 +285,12 @@ export function JoinSessionPage() {
       <StepTracker
         steps={GUEST_STEPS}
         currentStepId="join"
-        hint="Next: Enter your name and take your photos"
+        hint={`${session.photo_count} photos required`}
       />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
-          {/* Welcome & Name Form */}
-          <div className="border border-[var(--color-hairline)] bg-white/80 p-6 sm:p-8">
+          <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6 sm:p-8">
             <p className="font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
               Photobooth Invitation
             </p>
@@ -292,9 +298,10 @@ export function JoinSessionPage() {
               {session.creator_name} invited you to take {session.photo_count} photos.
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-              Template: <strong>{template.name}</strong>. Once you take your{' '}
-              {session.photo_count} pictures, both sets will automatically combine into one
-              shared strip.
+              Photo Style:{' '}
+              <strong>{getPhotoStyleById(session.photo_style).name}</strong>. Enter your
+              display name, capture your {session.photo_count} frames, and then customize
+              your shared Polaroid template and text together.
             </p>
 
             <form onSubmit={(e) => void handleJoin(e)} className="mt-7 space-y-4">
@@ -313,14 +320,14 @@ export function JoinSessionPage() {
                   placeholder="Enter your name (e.g., Juan)"
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
-                  className="h-11 w-full border border-[var(--color-hairline)] bg-white px-3.5 text-base text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+                  className="h-11 w-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3.5 text-base text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
                 />
               </div>
 
               {joinError && (
                 <div
                   role="alert"
-                  className="flex items-center gap-2 border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-900"
+                  className="flex items-center gap-2 border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-3.5 py-2.5 text-sm text-[var(--color-danger-text)]"
                 >
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>{joinError}</span>
@@ -329,8 +336,8 @@ export function JoinSessionPage() {
 
               <button
                 type="submit"
-                disabled={joining}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                disabled={joining || !guestName.trim()}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 <span>{joining ? 'Joining Session…' : 'Join & Open Camera'}</span>
                 <ArrowRight className="h-4 w-4" />
@@ -338,8 +345,7 @@ export function JoinSessionPage() {
             </form>
           </div>
 
-          {/* Preview of User 1's submitted frames */}
-          <div className="border border-[var(--color-hairline)] bg-white/60 p-6">
+          <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-soft)] p-6">
             <h2 className="font-serif text-2xl text-[var(--color-ink)]">
               {session.creator_name}&apos;s Frames
             </h2>

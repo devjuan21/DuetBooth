@@ -11,6 +11,7 @@ import {
   Plus,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from './ThemeToggle';
 
 export type NavbarVariant = 'full' | 'setup' | 'camera' | 'waiting' | 'result';
 
@@ -43,7 +44,7 @@ export function DuetBoothMark({ className = 'w-6 h-6' }: { className?: string })
         width="14"
         height="20"
         rx="1.5"
-        fill="#F7F4EF"
+        fill="var(--color-linen)"
         stroke="currentColor"
         strokeWidth="1.6"
       />
@@ -145,27 +146,30 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
               <Camera className="h-3.5 w-3.5" />
               <span>Create Photobooth</span>
             </Link>
+            <ThemeToggle />
           </nav>
         )}
 
         {variant === 'setup' && (
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <Link
               to="/"
               onClick={(e) => handleLinkClick(e, '/')}
-              className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+              className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)]"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Back to Home</span>
             </Link>
+            <ThemeToggle />
           </div>
         )}
 
         {variant === 'camera' && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span className="hidden font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)] sm:inline">
               Camera Studio
             </span>
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => {
@@ -173,7 +177,7 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
                   navigate('/');
                 }
               }}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] bg-white/70 px-4 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-4 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)]"
             >
               <X className="h-3.5 w-3.5" />
               <span>Exit Booth</span>
@@ -200,6 +204,7 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
               <Plus className="h-3.5 w-3.5" />
               <span>Create New</span>
             </Link>
+            <ThemeToggle />
           </nav>
         )}
 
@@ -222,6 +227,7 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
               <Plus className="h-3.5 w-3.5" />
               <span>Create Another Photobooth</span>
             </Link>
+            <ThemeToggle />
           </nav>
         )}
 
@@ -314,7 +320,8 @@ export function Navbar({ variant = 'full', onGuardNavigation }: NavbarProps) {
               </div>
             </div>
 
-            <div className="border-t border-[var(--color-hairline)] pt-4">
+            <div className="space-y-3 border-t border-[var(--color-hairline)] pt-4">
+              <ThemeToggle inline />
               <Link
                 to="/create"
                 onClick={() => setMobileOpen(false)}

@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react';
+import { Check, Sparkles, Heart } from 'lucide-react';
 import type { PhotoboothTemplate } from '../types/photobooth';
 
 interface TemplatePreviewCardProps {
@@ -8,6 +8,48 @@ interface TemplatePreviewCardProps {
   compact?: boolean;
 }
 
+function getPreviewBackgroundStyle(template: PhotoboothTemplate): React.CSSProperties {
+  const base: React.CSSProperties = {
+    backgroundColor: template.backgroundColor,
+    border: `1px solid ${template.borderColor}`,
+  };
+
+  if (template.backgroundTexture === 'gingham') {
+    return {
+      ...base,
+      backgroundImage:
+        'linear-gradient(90deg, rgba(255,255,255,0.45) 50%, transparent 50%), linear-gradient(rgba(255,255,255,0.45) 50%, transparent 50%)',
+      backgroundSize: '14px 14px',
+    };
+  }
+
+  if (template.backgroundTexture === 'linen') {
+    return {
+      ...base,
+      backgroundImage:
+        'repeating-linear-gradient(0deg, rgba(0,0,0,0.03) 0px, rgba(0,0,0,0.03) 1px, transparent 1px, transparent 4px), repeating-linear-gradient(90deg, rgba(0,0,0,0.03) 0px, rgba(0,0,0,0.03) 1px, transparent 1px, transparent 4px)',
+    };
+  }
+
+  if (template.backgroundTexture === 'stationery') {
+    return {
+      ...base,
+      backgroundImage:
+        'repeating-linear-gradient(0deg, transparent 0px, transparent 12px, rgba(130,110,90,0.12) 12px, rgba(130,110,90,0.12) 13px)',
+    };
+  }
+
+  if (template.backgroundTexture === 'pearl-sheen') {
+    return {
+      ...base,
+      backgroundImage:
+        'linear-gradient(135deg, rgba(255,255,255,0.35) 0%, transparent 50%, rgba(255,255,255,0.22) 100%)',
+    };
+  }
+
+  return base;
+}
+
 export function TemplatePreviewCard({
   template,
   selected = false,
@@ -15,30 +57,36 @@ export function TemplatePreviewCard({
   compact = false,
 }: TemplatePreviewCardProps) {
   const slots = [0, 1, 2];
+  const isPolaroid = template.borderStyle === 'polaroid';
 
   const content = (
     <div
-      className={`group relative flex flex-col border transition-all duration-200 ${
+      className={`group relative flex h-full w-full flex-col border transition-all duration-200 ${
         selected
           ? 'border-[var(--color-ink)] ring-1 ring-[var(--color-ink)]'
           : 'border-[var(--color-hairline)] hover:border-[var(--color-ink-muted)]'
-      } bg-white/60`}
+      } bg-[var(--color-surface-subtle)]`}
     >
-      {/* Illustrative Mini Strip Preview */}
+      {/* Illustrative Mini Strip / Polaroid Preview */}
       <div
-        className={`relative flex items-center justify-center border-b border-[var(--color-hairline)] ${
-          compact ? 'p-4' : 'p-6'
+        className={`relative flex shrink-0 items-center justify-center border-b border-[var(--color-hairline)] bg-[var(--color-matte)] ${
+          compact ? 'h-52 p-3.5' : 'h-64 p-5'
         }`}
-        style={{ backgroundColor: '#EFECE6' }}
       >
         <div
-          className="relative w-full max-w-[164px] px-3 py-3.5 transition-transform duration-300 group-hover:-translate-y-0.5"
-          style={{
-            backgroundColor: template.backgroundColor,
-            border: `1px solid ${template.borderColor}`,
-          }}
+          className="relative w-full max-w-[168px] px-3 py-3.5 transition-transform duration-300 group-hover:-translate-y-0.5"
+          style={getPreviewBackgroundStyle(template)}
         >
-          {/* Sprocket dots for vintage film */}
+          {/* Gold-foil or double-rule inner border */}
+          {(template.borderStyle === 'double-rule' ||
+            template.decorativeElements === 'gold-foil') && (
+            <div
+              className="pointer-events-none absolute inset-1.5 border"
+              style={{ borderColor: template.accentColor, opacity: 0.7 }}
+            />
+          )}
+
+          {/* Sprocket holes for vintage film */}
           {template.decorativeElements === 'sprockets' && (
             <>
               <div className="absolute bottom-2 left-1 top-2 flex flex-col justify-between">
@@ -62,6 +110,20 @@ export function TemplatePreviewCard({
             </>
           )}
 
+          {/* Stars / Hearts corner accents */}
+          {template.decorativeElements === 'stars' && (
+            <Sparkles
+              className="absolute right-1.5 top-1.5 h-2.5 w-2.5"
+              style={{ color: template.accentColor }}
+            />
+          )}
+          {template.decorativeElements === 'hearts' && (
+            <Heart
+              className="absolute right-1.5 top-1.5 h-2.5 w-2.5 fill-current"
+              style={{ color: template.accentColor }}
+            />
+          )}
+
           {/* 2-column mini dual frames */}
           <div
             className={`grid grid-cols-2 ${
@@ -77,50 +139,66 @@ export function TemplatePreviewCard({
                 {[0, 1].map((col) => (
                   <div
                     key={`${row}-${col}`}
-                    className="relative aspect-[4/3] overflow-hidden"
+                    className={isPolaroid ? 'shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : ''}
                     style={{
-                      backgroundColor:
-                        col === 0
-                          ? template.photoFilter === 'grayscale'
-                            ? '#3D3D3D'
-                            : '#D8CFC4'
-                          : template.photoFilter === 'grayscale'
-                          ? '#595959'
-                          : '#C9D2C8',
-                      borderRadius: template.borderStyle === 'soft' ? '4px' : '0px',
-                      border:
-                        template.borderStyle === 'sharp' || template.borderStyle === 'polaroid'
-                          ? `1px solid ${template.borderColor}`
-                          : 'none',
+                      backgroundColor: isPolaroid ? template.frameColor : 'transparent',
+                      padding: isPolaroid ? '3px 3px 8px 3px' : '0px',
+                      border: isPolaroid ? `1px solid ${template.borderColor}` : 'none',
                     }}
                   >
-                    {/* Minimal geometric silhouette representing frame composition */}
                     <div
-                      className="absolute inset-x-0 bottom-0 h-1/2 opacity-30"
-                      style={{ backgroundColor: template.textColor }}
-                    />
-                    <div
-                      className="mx-auto mt-2 h-2.5 w-2.5 rounded-full opacity-35"
-                      style={{ backgroundColor: template.textColor }}
-                    />
+                      className="relative aspect-[4/3] overflow-hidden"
+                      style={{
+                        backgroundColor:
+                          col === 0
+                            ? template.photoFilter === 'grayscale'
+                              ? '#3D3D3D'
+                              : template.photoFilter === 'warm-film'
+                              ? '#CFC0AA'
+                              : '#D8CFC4'
+                            : template.photoFilter === 'grayscale'
+                            ? '#595959'
+                            : template.photoFilter === 'warm-film'
+                            ? '#BFB09A'
+                            : '#C9D2C8',
+                        borderRadius: template.borderStyle === 'soft' ? '4px' : '0px',
+                        border:
+                          !isPolaroid &&
+                          (template.borderStyle === 'sharp' ||
+                            template.borderStyle === 'double-rule')
+                            ? `1px solid ${template.borderColor}`
+                            : 'none',
+                      }}
+                    >
+                      <div
+                        className="absolute inset-x-0 bottom-0 h-1/2 opacity-30"
+                        style={{ backgroundColor: template.textColor }}
+                      />
+                      <div
+                        className="mx-auto mt-1.5 h-2 w-2 rounded-full opacity-35"
+                        style={{ backgroundColor: template.textColor }}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
             ))}
           </div>
 
-          {/* Caption footer */}
+          {/* Caption & Permanent Watermark footer */}
           <div
-            className="mt-2.5 border-t pt-1.5 text-center"
+            className="mt-2 border-t pt-1.5 text-center"
             style={{ borderColor: `${template.borderColor}40` }}
           >
             <p
-              className="truncate text-[9px] font-medium tracking-wide"
+              className="truncate text-[8px] font-medium tracking-wide"
               style={{
                 color: template.textColor,
                 fontFamily:
                   template.fontStyle === 'mono'
                     ? 'var(--font-mono)'
+                    : template.fontStyle === 'handwritten'
+                    ? '"Caveat", cursive'
                     : template.fontStyle === 'serif'
                     ? 'var(--font-serif)'
                     : 'var(--font-sans)',
@@ -128,12 +206,24 @@ export function TemplatePreviewCard({
             >
               Sample A &amp; Sample B
             </p>
+            <p
+              className="mt-1 font-serif text-[8px] leading-none opacity-75"
+              style={{ color: template.textColor }}
+            >
+              DuetBooth
+            </p>
+            <p
+              className="mt-0.5 font-mono text-[6px] leading-none tracking-wider opacity-55"
+              style={{ color: template.textColor }}
+            >
+              juan.prz
+            </p>
           </div>
         </div>
 
         {selected && (
           <span
-            className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-linen)]"
+            className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-linen)]"
             aria-label="Selected template"
           >
             <Check className="h-3.5 w-3.5" />
@@ -141,20 +231,18 @@ export function TemplatePreviewCard({
         )}
       </div>
 
-      {/* Metadata */}
-      <div className="flex flex-1 flex-col justify-between p-4 text-left">
-        <div>
-          <h3 className="font-serif text-xl leading-snug text-[var(--color-ink)]">
-            {template.name}
-          </h3>
-          {!compact && (
-            <p className="mt-1 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-              {template.subtitle}
-            </p>
-          )}
-        </div>
+      {/* Metadata: Header, Description, Footer */}
+      <div className="flex flex-1 flex-col p-4 text-left">
+        <h3 className="line-clamp-1 font-serif text-xl leading-snug text-[var(--color-ink)]">
+          {template.name}
+        </h3>
+        {!compact && (
+          <p className="mt-1.5 min-h-[2.5rem] line-clamp-2 text-xs leading-relaxed text-[var(--color-ink-muted)]">
+            {template.subtitle}
+          </p>
+        )}
 
-        <div className="mt-3 flex items-center justify-between">
+        <div className="mt-auto flex items-center justify-between pt-3">
           <div className="flex items-center gap-1.5" aria-label="Template palette">
             {template.swatchColors.map((hex, i) => (
               <span
@@ -164,8 +252,8 @@ export function TemplatePreviewCard({
               />
             ))}
           </div>
-          <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-            {template.borderStyle.replace('-', ' ')}
+          <span className="font-mono text-[10px] uppercase leading-none tracking-wider text-[var(--color-ink-muted)]">
+            {template.category}
           </span>
         </div>
       </div>
@@ -177,7 +265,7 @@ export function TemplatePreviewCard({
       <button
         type="button"
         onClick={onSelect}
-        className="flex w-full text-left focus-visible:outline-2 focus-visible:outline-[var(--color-ink)]"
+        className="flex h-full w-full text-left focus-visible:outline-2 focus-visible:outline-[var(--color-ink)]"
         aria-pressed={selected}
       >
         {content}

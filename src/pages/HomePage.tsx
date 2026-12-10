@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Camera, ChevronDown, Link2, Sparkles } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
-import { TemplatePreviewCard } from '../components/TemplatePreviewCard';
-import { PHOTOBOOTH_TEMPLATES } from '../templates/photoboothTemplates';
 
 const FAQ_ITEMS = [
   {
@@ -87,27 +85,39 @@ export function HomePage() {
                 <span>2 Devices → 1 Strip</span>
               </div>
 
-              <div className="mx-auto max-w-sm border border-[var(--color-ink)] bg-[#FFFDF9] p-4 sm:p-5">
+              <div className="mx-auto max-w-sm border border-[var(--color-strip-border)] bg-[var(--color-strip-paper)] p-4 text-[var(--color-ink)] sm:p-5">
                 <div className="grid grid-cols-2 gap-2.5">
                   {[
-                    { leftBg: '#E8C5C0', rightBg: '#DCE3DC', label: '01' },
-                    { leftBg: '#E3D5CC', rightBg: '#D4DCD3', label: '02' },
-                    { leftBg: '#DFC7C2', rightBg: '#CFD9CE', label: '03' },
+                    {
+                      leftBg: 'var(--color-strip-cam-a-1)',
+                      rightBg: 'var(--color-strip-cam-b-1)',
+                      label: '01',
+                    },
+                    {
+                      leftBg: 'var(--color-strip-cam-a-2)',
+                      rightBg: 'var(--color-strip-cam-b-2)',
+                      label: '02',
+                    },
+                    {
+                      leftBg: 'var(--color-strip-cam-a-3)',
+                      rightBg: 'var(--color-strip-cam-b-3)',
+                      label: '03',
+                    },
                   ].map((pair) => (
                     <div key={pair.label} className="contents">
                       <div
-                        className="relative aspect-[4/3] border border-[var(--color-ink)]/80"
+                        className="relative aspect-[4/3] border border-[var(--color-strip-border)]/80"
                         style={{ backgroundColor: pair.leftBg }}
                       >
-                        <span className="absolute bottom-1.5 left-2 font-mono text-[10px] text-[var(--color-ink)]/70">
+                        <span className="absolute bottom-1.5 left-2 font-mono text-[10px] text-[var(--color-ink)]/75">
                           CAM A · {pair.label}
                         </span>
                       </div>
                       <div
-                        className="relative aspect-[4/3] border border-[var(--color-ink)]/80"
+                        className="relative aspect-[4/3] border border-[var(--color-strip-border)]/80"
                         style={{ backgroundColor: pair.rightBg }}
                       >
-                        <span className="absolute bottom-1.5 left-2 font-mono text-[10px] text-[var(--color-ink)]/70">
+                        <span className="absolute bottom-1.5 left-2 font-mono text-[10px] text-[var(--color-ink)]/75">
                           CAM B · {pair.label}
                         </span>
                       </div>
@@ -115,12 +125,15 @@ export function HomePage() {
                   ))}
                 </div>
 
-                <div className="mt-4 border-t border-[var(--color-hairline)] pt-3 text-center">
+                <div className="mt-4 border-t border-[var(--color-strip-divider)] pt-3 text-center">
                   <p className="font-serif text-xl text-[var(--color-ink)]">
-                    Maya &amp; Leo
+                    Kae &amp; Jv
                   </p>
-                  <p className="mt-0.5 font-mono text-[10px] uppercase tracking-widest text-[var(--color-ink-muted)]">
-                    DUETBOOTH · COLLABORATIVE STRIP
+                  <p className="mt-2 font-serif text-sm leading-none text-[var(--color-ink)]/80">
+                    DuetBooth
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] tracking-widest text-[var(--color-ink-muted)]">
+                    juan.prz
                   </p>
                 </div>
               </div>
@@ -131,7 +144,7 @@ export function HomePage() {
         {/* How It Works */}
         <section
           id="how-it-works"
-          className="scroll-mt-20 border-b border-[var(--color-hairline)] bg-white/40 py-16 md:py-20"
+          className="scroll-mt-20 border-b border-[var(--color-hairline)] bg-[var(--color-surface-soft)] py-16 md:py-20"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-xl">
@@ -180,38 +193,8 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* Templates Showcase */}
-        <section id="templates" className="scroll-mt-20 border-b border-[var(--color-hairline)] py-16 md:py-24">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h2 className="font-serif text-3xl text-[var(--color-ink)] sm:text-4xl">
-                  Photobooth Templates
-                </h2>
-                <p className="mt-2 max-w-xl text-base text-[var(--color-ink-muted)]">
-                  Choose a layout when creating your session. Both participants receive the
-                  exact same finished strip.
-                </p>
-              </div>
-              <Link
-                to="/create"
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
-              >
-                Start With a Template
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {PHOTOBOOTH_TEMPLATES.map((template) => (
-                <TemplatePreviewCard key={template.id} template={template} />
-              ))}
-            </div>
-          </div>
-        </section>
-
         {/* Frequently Asked Questions */}
-        <section id="faq" className="scroll-mt-20 bg-white/40 py-16 md:py-20">
+        <section id="faq" className="scroll-mt-20 bg-[var(--color-linen)] py-16 md:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
             <h2 className="font-serif text-3xl text-[var(--color-ink)] sm:text-4xl">
               Frequently Asked Questions

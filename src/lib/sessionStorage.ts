@@ -1,6 +1,12 @@
-import type { ParticipantRole, PhotoCount, TemplateId } from '../types/photobooth';
+import type {
+  ParticipantRole,
+  PhotoCount,
+  TemplateCustomization,
+  TemplateId,
+} from '../types/photobooth';
 
 const SECRET_PREFIX = 'duetbooth_secret_';
+const CUSTOM_PREFIX = 'duetbooth_custom_';
 const HISTORY_KEY = 'duetbooth_session_history';
 
 export interface SavedSessionEntry {
@@ -67,5 +73,30 @@ export function removeSessionFromHistory(invitationToken: string): void {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function saveSessionCustomization(
+  invitationToken: string,
+  customization: TemplateCustomization
+): void {
+  try {
+    localStorage.setItem(
+      `${CUSTOM_PREFIX}${invitationToken}`,
+      JSON.stringify(customization)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSessionCustomization(
+  invitationToken: string
+): TemplateCustomization | null {
+  try {
+    const raw = localStorage.getItem(`${CUSTOM_PREFIX}${invitationToken}`);
+    return raw ? (JSON.parse(raw) as TemplateCustomization) : null;
+  } catch {
+    return null;
   }
 }

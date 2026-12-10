@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ThemeProvider } from './components/ThemeProvider';
 import { ToastProvider } from './components/ToastProvider';
 import { HomePage } from './pages/HomePage';
 import { CreateSessionPage } from './pages/CreateSessionPage';
@@ -9,19 +10,21 @@ import { MyPhotoboothsPage } from './pages/MyPhotoboothsPage';
 
 export function App() {
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/create" element={<CreateSessionPage />} />
-          <Route path="/session/:token" element={<SessionWaitingPage />} />
-          <Route path="/join" element={<JoinEntryPage />} />
-          <Route path="/join/:token" element={<JoinSessionPage />} />
-          <Route path="/my-photobooths" element={<MyPhotoboothsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/create" element={<CreateSessionPage />} />
+            <Route path="/session/:token" element={<SessionWaitingPage />} />
+            <Route path="/join" element={<JoinEntryPage />} />
+            <Route path="/join/:token" element={<JoinSessionPage />} />
+            <Route path="/my-photobooths" element={<MyPhotoboothsPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

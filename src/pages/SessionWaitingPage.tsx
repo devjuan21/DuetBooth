@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   Check,
   Copy,
@@ -15,10 +16,12 @@ import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { CREATOR_STEPS, StepTracker } from '../components/StepTracker';
 import { useToast } from '../components/ToastProvider';
-import { CollageResultView } from '../components/CollageResultView';
+import {
+  CollageResultView,
+  type CollaborativeStudioStage,
+} from '../components/CollageResultView';
 import { usePhotoboothSession } from '../hooks/usePhotoboothSession';
 import { cancelPhotoboothSession } from '../services/photoboothService';
-import { getTemplateById } from '../templates/photoboothTemplates';
 
 export function SessionWaitingPage() {
   const { token } = useParams<{ token: string }>();
@@ -42,6 +45,9 @@ export function SessionWaitingPage() {
 
   const [copied, setCopied] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [studioStage, setStudioStage] =
+    useState<CollaborativeStudioStage>('template');
 
   const creator = participants.find((p) => p.participant_role === 'creator');
   const guest = participants.find((p) => p.participant_role === 'guest');
@@ -50,6 +56,30 @@ export function SessionWaitingPage() {
 
   const guestJoinedNotifiedRef = useRef(false);
   const readyNotifiedRef = useRef(false);
+
+  const invitationUrl = token ? `${window.location.origin}/join/${token}` : '';
+
+  useEffect(() => {
+    if (!invitationUrl) return;
+    let cancelled = false;
+    void QRCode.toDataURL(invitationUrl, {
+      width: 180,
+      margin: 2,
+      color: {
+        dark: '#1C1B19',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        // Ignore QR generation error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invitationUrl]);
 
   useEffect(() => {
     if (guest && !guestJoinedNotifiedRef.current && !bothSubmitted) {
@@ -61,11 +91,9 @@ export function SessionWaitingPage() {
   useEffect(() => {
     if (bothSubmitted && !readyNotifiedRef.current) {
       readyNotifiedRef.current = true;
-      showToast('Your collaborative photobooth is ready!', 'success');
+      showToast('Both sets are in! Choose your Polaroid template.', 'success');
     }
   }, [bothSubmitted, showToast]);
-
-  const invitationUrl = token ? `${window.location.origin}/join/${token}` : '';
 
   const handleCopy = async () => {
     if (!invitationUrl) return;
@@ -141,14 +169,21 @@ export function SessionWaitingPage() {
     );
   }
 
+  // STEP 4 (Customize Template) -> STEP 5 (Add Text) -> STEP 6 (Final Collage)
   if (bothSubmitted) {
     return (
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
-        <Navbar variant="result" />
+        <Navbar variant={studioStage === 'result' ? 'result' : 'waiting'} />
         <StepTracker
           steps={CREATOR_STEPS}
-          currentStepId="result"
-          hint="Download or share your collaborative strip"
+          currentStepId={studioStage}
+          hint={
+            studioStage === 'template'
+              ? 'Pick a Polaroid design'
+              : studioStage === 'text'
+              ? 'Add optional text'
+              : 'Download or share your strip'
+          }
         />
         <div className="flex-1">
           <CollageResultView
@@ -157,6 +192,8 @@ export function SessionWaitingPage() {
             photos={photos}
             result={result}
             signedUrls={signedUrls}
+            stage={studioStage}
+            onStageChange={setStudioStage}
           />
         </div>
         <Footer />
@@ -164,7 +201,6 @@ export function SessionWaitingPage() {
     );
   }
 
-  const template = getTemplateById(session.template_id);
   const creatorPhotos = photos.filter((p) => p.participant_id === creator?.id);
   const guestPhotos = photos.filter((p) => p.participant_id === guest?.id);
 
@@ -176,8 +212,8 @@ export function SessionWaitingPage() {
         currentStepId="invite"
         hint={
           guest
-            ? `Waiting for ${guest.display_name} to submit their photos`
-            : 'Share the link below to invite your friend'
+            ? `Waiting for ${guest.display_name} to finish`
+            : 'Share the link or QR code with 1 friend'
         }
       />
 
@@ -197,68 +233,86 @@ export function SessionWaitingPage() {
             </span>
           </div>
           <span className="font-mono text-xs text-[var(--color-ink-muted)]">
-            {template.name} · {session.photo_count} Frames Each
+            {session.photo_count} Frames Each · 1 Friend Limit
           </span>
         </div>
 
         <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
-          {/* Invitation & Waiting Room Card */}
-          <div className="border border-[var(--color-hairline)] bg-white/80 p-6 sm:p-8">
+          {/* Invitation, QR Code & Waiting Room Card */}
+          <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6 sm:p-8">
             <h1 className="font-serif text-3xl text-[var(--color-ink)] sm:text-4xl">
-              {guest ? 'Waiting Room' : 'Invite Your Friend'}
+              {guest ? 'Waiting Room' : 'Invite 1 Friend'}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
               {guest
-                ? `${guest.display_name} is in the booth. As soon as they submit their ${session.photo_count} frames, your combined strip will appear automatically.`
-                : `Your ${session.photo_count} frames are saved. Send this private invitation link to your friend—this page updates automatically.`}
+                ? `${guest.display_name} is taking their ${session.photo_count} photos. Once they finish, you can choose your Polaroid template together.`
+                : `Your ${session.photo_count} frames are saved. Send this private link or scan the QR code to invite one friend.`}
             </p>
 
-            {/* Invitation Link Box */}
-            <div className="mt-6">
-              <label
-                htmlFor="invite-url"
-                className="mb-1.5 block font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]"
-              >
-                Private Invitation Link
-              </label>
-              <div className="flex flex-col gap-2.5 sm:flex-row">
-                <input
-                  id="invite-url"
-                  type="text"
-                  readOnly
-                  value={invitationUrl}
-                  onClick={(e) => e.currentTarget.select()}
-                  className="h-11 flex-1 border border-[var(--color-hairline)] bg-[var(--color-linen)] px-3 font-mono text-xs text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleCopy()}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
-                >
-                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  <span>{copied ? 'Copied' : 'Copy Link'}</span>
-                </button>
-              </div>
+            {/* Invitation Link + QR Code */}
+            <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-start">
+              {qrDataUrl && (
+                <div className="shrink-0 self-center border border-[var(--color-hairline)] bg-white p-2 sm:self-start">
+                  <img
+                    src={qrDataUrl}
+                    alt="QR code for photobooth invitation link"
+                    width={132}
+                    height={132}
+                    className="block h-[132px] w-[132px]"
+                  />
+                </div>
+              )}
 
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void handleShare()}
-                  className="inline-flex h-10 items-center gap-2 rounded-full border border-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="invite-url"
+                  className="mb-1.5 block font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]"
                 >
-                  <Share2 className="h-4 w-4" />
-                  Share Invitation
-                </button>
+                  Private Invitation Link
+                </label>
+                <div className="flex flex-col gap-2">
+                  <input
+                    id="invite-url"
+                    type="text"
+                    readOnly
+                    value={invitationUrl}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="h-11 w-full border border-[var(--color-hairline)] bg-[var(--color-linen)] px-3 font-mono text-xs text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy()}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--color-ink)] px-4 text-xs font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+                    >
+                      {copied ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copied ? 'Copied' : 'Copy Invite Link'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleShare()}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--color-ink)] px-4 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span>Share Invitation</span>
+                    </button>
+                  </div>
+                </div>
 
                 {callerRole === 'creator' && (
                   <button
                     type="button"
                     onClick={() => void handleCancel()}
                     disabled={cancelling}
-                    className="inline-flex h-10 items-center gap-1.5 px-3 text-sm text-[var(--color-ink-muted)] hover:text-red-700 disabled:opacity-50"
+                    className="mt-3 inline-flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)] hover:text-red-700 disabled:opacity-50"
                   >
-                    <XCircle className="h-4 w-4" />
-                    {cancelling ? 'Cancelling…' : 'Cancel Invitation'}
+                    <XCircle className="h-3.5 w-3.5" />
+                    <span>{cancelling ? 'Cancelling…' : 'Cancel Invitation'}</span>
                   </button>
                 )}
               </div>
@@ -301,7 +355,7 @@ export function SessionWaitingPage() {
                       {!guest
                         ? invitationOpened
                           ? 'Link opened — joining…'
-                          : 'Not joined yet'
+                          : 'Waiting to join'
                         : peerOnline
                         ? guest.status === 'camera_ready' || guest.status === 'capturing'
                           ? 'Taking pictures now'
@@ -315,7 +369,7 @@ export function SessionWaitingPage() {
               </div>
 
               <div className="mt-5 flex items-center justify-between border-t border-[var(--color-hairline)] pt-4 text-xs text-[var(--color-ink-muted)]">
-                <span>You can safely close or return later via My Photobooths.</span>
+                <span>Template customization unlocks once both finish.</span>
                 <Link
                   to="/my-photobooths"
                   className="inline-flex items-center gap-1 font-medium text-[var(--color-ink)] hover:underline"
@@ -328,7 +382,7 @@ export function SessionWaitingPage() {
           </div>
 
           {/* Creator's Submitted Frames Preview */}
-          <div className="border border-[var(--color-hairline)] bg-white/60 p-6">
+          <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-soft)] p-6">
             <h2 className="font-serif text-2xl text-[var(--color-ink)]">
               Your Submitted Frames
             </h2>

@@ -9,20 +9,50 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useCamera } from '../hooks/useCamera';
-import type { CapturedPhoto, PhotoCount } from '../types/photobooth';
+import { getPhotoStyleById } from '../templates/photoStyles';
+import type { CapturedPhoto, PhotoCount, PhotoStyleId } from '../types/photobooth';
 
 interface CameraBoothProps {
   photoCount: PhotoCount;
   participantName: string;
+  photoStyle?: PhotoStyleId;
+  initialPhotos?: CapturedPhoto[];
+  confirmLabel?: string;
   onCameraReady?: () => void;
-  onConfirmPhotos: (photos: CapturedPhoto[]) => Promise<void>;
+  onConfirmPhotos: (photos: CapturedPhoto[]) => Promise<void> | void;
   onProgressChange?: (capturedCount: number, isReviewing: boolean) => void;
   isSubmitting?: boolean;
 }
 
+const HEART_POSE_GUIDES = [
+  {
+    quadrant: 'Top-Left (1/4)',
+    instruction: 'Form the left upper arch with your hands near the bottom-right',
+    path: 'M 26 96 C 24 64, 58 58, 92 92',
+  },
+  {
+    quadrant: 'Top-Right (2/4)',
+    instruction: 'Form the right upper arch with your hands near the bottom-left',
+    path: 'M 8 92 C 42 58, 76 64, 74 96',
+  },
+  {
+    quadrant: 'Bottom-Left (3/4)',
+    instruction: 'Angle your hands above your head from top-left toward bottom-right',
+    path: 'M 14 6 L 94 42',
+  },
+  {
+    quadrant: 'Bottom-Right (4/4)',
+    instruction: 'Angle your hands above your head from top-right toward bottom-left',
+    path: 'M 86 6 L 6 42',
+  },
+] as const;
+
 export function CameraBooth({
   photoCount,
   participantName,
+  photoStyle = 'free-style',
+  initialPhotos = [],
+  confirmLabel = 'Confirm & Submit Pictures',
   onCameraReady,
   onConfirmPhotos,
   onProgressChange,
@@ -41,7 +71,7 @@ export function CameraBooth({
     releaseCamera,
   } = useCamera();
 
-  const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
+  const [photos, setPhotos] = useState<CapturedPhoto[]>(initialPhotos);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
   const [showShutter, setShowShutter] = useState(false);
@@ -50,7 +80,9 @@ export function CameraBooth({
   const readyNotifiedRef = useRef(false);
 
   useEffect(() => {
-    void startCamera('user');
+    if (initialPhotos.length < photoCount) {
+      void startCamera('user');
+    }
     return () => {
       if (countdownTimerRef.current) {
         window.clearInterval(countdownTimerRef.current);
@@ -158,13 +190,18 @@ export function CameraBooth({
     }
   };
 
+  const styleDef = getPhotoStyleById(photoStyle);
+  const activeFrameIdx = retakeIndex !== null ? retakeIndex : photos.length;
+
   return (
     <div className="mx-auto w-full max-w-4xl">
       {/* Header bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
-            {participantName} · {photos.length} of {photoCount} captured
+            {participantName} · Photo {Math.min(photos.length + 1, photoCount)} of{' '}
+            {photoCount}
+            {photoStyle !== 'free-style' ? ` · ${styleDef.name}` : ''}
           </p>
           <h2 className="font-serif text-2xl text-[var(--color-ink)] sm:text-3xl">
             {retakeIndex !== null
@@ -181,7 +218,7 @@ export function CameraBooth({
               type="button"
               onClick={() => void switchCamera()}
               disabled={isStarting || countdown !== null}
-              className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--color-hairline)] bg-white px-4 text-sm font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] disabled:opacity-50"
+              className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-4 text-sm font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] disabled:opacity-50"
             >
               <SwitchCamera className="h-4 w-4" />
               <span>{facingMode === 'user' ? 'Rear Camera' : 'Front Camera'}</span>
@@ -204,8 +241,65 @@ export function CameraBooth({
               } ${isStreaming ? 'opacity-100' : 'opacity-0'}`}
             />
 
-            {/* Framing corner ticks */}
-            {isStreaming && (
+            {/* Guided Heart Pose (4 Photos) — Ghosted Hand-Position Overlay */}
+            {isStreaming && photoStyle === 'guided-heart-pose' && (() => {
+              const guide = HEART_POSE_GUIDES[Math.min(activeFrameIdx, 3)];
+              return (
+                <div
+                  className="pointer-events-none absolute inset-0"
+                  aria-hidden="true"
+                >
+                  {/* Ghosted hand-pose curve for this quadrant (keeps face unobstructed) */}
+                  <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    className="h-full w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]"
+                    fill="none"
+                  >
+                    <path
+                      d={guide.path}
+                      stroke="rgba(255,255,255,0.78)"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeDasharray="4 3"
+                    />
+                  </svg>
+
+                  {/* 2x2 Quadrant Mini-Map in top-right */}
+                  <div className="absolute right-3 top-3 flex items-center gap-2 rounded bg-black/55 p-2 backdrop-blur-[2px]">
+                    <div className="grid h-9 w-10 grid-cols-2 grid-rows-2 gap-0.5">
+                      {[0, 1, 2, 3].map((q) => (
+                        <div
+                          key={q}
+                          className={`flex items-center justify-center font-mono text-[8px] ${
+                            q === Math.min(activeFrameIdx, 3)
+                              ? 'bg-white text-black font-bold'
+                              : q < photos.length
+                              ? 'bg-emerald-500/80 text-white'
+                              : 'bg-white/20 text-white/75'
+                          }`}
+                        >
+                          {q + 1}
+                        </div>
+                      ))}
+                    </div>
+                    <span className="font-mono text-[10px] text-white/90">
+                      {guide.quadrant}
+                    </span>
+                  </div>
+
+                  {/* Instruction Pill */}
+                  <div className="absolute inset-x-4 bottom-3 flex justify-center">
+                    <span className="rounded-full bg-black/60 px-3.5 py-1 text-center text-xs text-white/95 backdrop-blur-[2px]">
+                      {guide.instruction}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Framing corner ticks for Free Style */}
+            {isStreaming && photoStyle === 'free-style' && (
               <div className="pointer-events-none absolute inset-4">
                 <span className="absolute left-0 top-0 h-5 w-5 border-l border-t border-white/50" />
                 <span className="absolute right-0 top-0 h-5 w-5 border-r border-t border-white/50" />
@@ -309,7 +403,7 @@ export function CameraBooth({
                   isBeingRetaken
                     ? 'border-[var(--color-ink)] ring-1 ring-[var(--color-ink)]'
                     : 'border-[var(--color-hairline)]'
-                } bg-white/70`}
+                } bg-[var(--color-surface-subtle)]`}
               >
                 <div className="aspect-[4/3] w-full overflow-hidden bg-[var(--color-stone-warm)]">
                   {photo ? (
@@ -361,7 +455,7 @@ export function CameraBooth({
       {submitError && (
         <div
           role="alert"
-          className="mt-4 flex items-center gap-2 border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"
+          className="mt-4 flex items-center gap-2 border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-4 py-3 text-sm text-[var(--color-danger-text)]"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{submitError}</span>
@@ -370,7 +464,7 @@ export function CameraBooth({
 
       {/* Confirm Bar */}
       {allCaptured && (
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border border-[var(--color-hairline)] bg-white/80 p-5">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-5">
           <div>
             <p className="font-medium text-[var(--color-ink)]">
               All {photoCount} frames captured.
@@ -386,7 +480,7 @@ export function CameraBooth({
             className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--color-ink)] px-7 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
-            <span>{isSubmitting ? 'Uploading Photos…' : 'Confirm & Submit Pictures'}</span>
+            <span>{isSubmitting ? 'Uploading Photos…' : confirmLabel}</span>
           </button>
         </div>
       )}

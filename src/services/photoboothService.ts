@@ -8,6 +8,7 @@ import type {
   ParticipantRole,
   ParticipantStatus,
   PhotoCount,
+  PhotoStyleId,
   PhotoboothSession,
   SessionStatePayload,
   SessionStatus,
@@ -28,22 +29,38 @@ function requireSupabase() {
 export async function createPhotoboothSession(
   creatorName: string,
   templateId: TemplateId,
-  photoCount: PhotoCount
+  photoCount: PhotoCount,
+  photoStyle: PhotoStyleId = 'free-style'
 ): Promise<{ session: PhotoboothSession; participantId: string }> {
   const client = requireSupabase();
   await ensureAnonymousAuth();
 
-  const { data, error } = await client.rpc('create_photobooth_session', {
+  let { data, error } = await client.rpc('create_photobooth_session', {
     p_creator_name: creatorName.trim(),
     p_template_id: templateId,
     p_photo_count: photoCount,
+    p_photo_style: photoStyle,
   });
+
+  // Fallback if 003_photo_style.sql migration has not been applied yet
+  if (error && error.message.includes('create_photobooth_session')) {
+    const fallback = await client.rpc('create_photobooth_session', {
+      p_creator_name: creatorName.trim(),
+      p_template_id: templateId,
+      p_photo_count: photoCount,
+    });
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const session = data.session as PhotoboothSession;
+  const session = {
+    ...(data.session as PhotoboothSession),
+    photo_style: (data.session as PhotoboothSession).photo_style ?? photoStyle,
+  };
   const secret = data.participant_secret as string;
   const participantId = data.participant.id as string;
 
