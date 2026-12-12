@@ -169,16 +169,21 @@ export function LivePhotoboothStudio({
     }
   }, [cameraMuted, startCamera]);
 
-  // Report live presence & camera readiness to DB so peer sees accurate status
+  // Report live presence & camera readiness to DB and notify peer over Realtime Broadcast
   useEffect(() => {
-    void updateLivePresence(
-      session.invitation_token,
-      true,
-      isStreaming && !cameraMuted
-    ).catch(() => {
-      // Non-fatal
-    });
-  }, [session.invitation_token, isStreaming, cameraMuted]);
+    const ready = isStreaming && !cameraMuted;
+    void updateLivePresence(session.invitation_token, true, ready)
+      .then(() => {
+        broadcastEvent('participant_presence_updated', {
+          role: callerRole,
+          cameraReady: ready,
+          ts: Date.now(),
+        });
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+  }, [session.invitation_token, isStreaming, cameraMuted, broadcastEvent, callerRole]);
 
   // Mark disconnected on unmount
   useEffect(() => {
@@ -633,6 +638,18 @@ export function LivePhotoboothStudio({
 
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--color-ink-muted)]">
           <span>
+            Shared Shots:{' '}
+            {
+              Array.from({ length: session.photo_count }, (_, i) => i + 1).filter(
+                (slot) =>
+                  creatorPhotos.some((p) => p.photo_order === slot) &&
+                  guestPhotos.some((p) => p.photo_order === slot)
+              ).length
+            }
+            /{session.photo_count}
+          </span>
+          <span>·</span>
+          <span>
             {creator?.display_name ?? session.creator_name}: {creatorPhotos.length}/{session.photo_count}
           </span>
           <span>·</span>
@@ -836,7 +853,7 @@ export function LivePhotoboothStudio({
                       ? guestPhotos.length
                       : creatorPhotos.length
                   }/${session.photo_count} Saved`
-                : 'Step 3 · Invite'}
+                : 'Step 2 · Invite'}
             </span>
           </div>
 
@@ -1340,7 +1357,11 @@ export function LivePhotoboothStudio({
                 Local:{diagnostics.hasLocalStream ? 'yes' : 'no'} · Remote:{diagnostics.hasRemoteStream ? `${diagnostics.remoteTrackCount}tk` : 'no'}
               </dd>
             </div>
-            <div className="col-span-2 sm:col-span-3">
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">ICE Pair</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.selectedCandidatePair}</dd>
+            </div>
+            <div className="col-span-2">
               <dt className="text-[var(--color-ink-muted)]">Last Event</dt>
               <dd className="truncate text-[var(--color-ink)]">{diagnostics.lastEvent}</dd>
             </div>

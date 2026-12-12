@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
-import { CREATOR_STEPS, StepTracker } from '../components/StepTracker';
+import { COLLABORATIVE_STEPS, StepTracker } from '../components/StepTracker';
 import { useToast } from '../components/ToastProvider';
 import {
   CollageResultView,
@@ -45,6 +45,9 @@ export function SessionWaitingPage() {
   const guest = participants.find((p) => p.participant_role === 'guest');
   const bothSubmitted =
     creator?.status === 'submitted' && guest?.status === 'submitted';
+  const bothCamerasReady = Boolean(
+    creator?.camera_ready && guest?.camera_ready
+  );
 
   const guestJoinedNotifiedRef = useRef(false);
   const readyNotifiedRef = useRef(false);
@@ -113,15 +116,9 @@ export function SessionWaitingPage() {
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
         <Navbar variant={studioStage === 'result' ? 'result' : 'waiting'} />
         <StepTracker
-          steps={CREATOR_STEPS}
-          currentStepId={studioStage}
-          hint={
-            studioStage === 'template'
-              ? 'Customize your shared Polaroid template'
-              : studioStage === 'text'
-              ? 'Add optional text'
-              : 'Download or share your strip'
-          }
+          steps={COLLABORATIVE_STEPS}
+          currentStepId={studioStage === 'template' ? 'template' : 'text'}
+          allCompleted={studioStage === 'result'}
         />
         <div className="flex-1">
           <CollageResultView
@@ -147,13 +144,8 @@ export function SessionWaitingPage() {
     <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
       <Navbar variant="camera" />
       <StepTracker
-        steps={CREATOR_STEPS}
-        currentStepId={guest ? 'capture' : 'invite'}
-        hint={
-          guest
-            ? 'Live 2-camera synchronized capture'
-            : 'Share your invite link so 1 friend joins before capture'
-        }
+        steps={COLLABORATIVE_STEPS}
+        currentStepId={!guest ? 'invite' : bothCamerasReady ? 'capture' : 'join'}
       />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:px-8">
         <LivePhotoboothStudio

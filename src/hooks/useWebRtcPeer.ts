@@ -41,6 +41,7 @@ export interface WebRtcDiagnostics {
   iceCandidatesQueued: number;
   hasTurnConfigured: boolean;
   iceProvider: string;
+  selectedCandidatePair: string;
   lastEvent: string;
 }
 
@@ -91,6 +92,7 @@ const INITIAL_DIAGNOSTICS: WebRtcDiagnostics = {
   iceCandidatesQueued: 0,
   hasTurnConfigured: false,
   iceProvider: 'stun-only',
+  selectedCandidatePair: 'none',
   lastEvent: 'Initializing',
 };
 
@@ -138,6 +140,7 @@ export function useWebRtcPeer({
   const iceRestartTimerRef = useRef<number | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
   const lastReconnectAtRef = useRef<number>(0);
+  const lastOfferSentAtRef = useRef<number>(0);
   const offerCountRef = useRef<number>(0);
   const mountedRef = useRef(true);
 
@@ -374,8 +377,47 @@ export function useWebRtcPeer({
         }
       };
 
-      const sendCreatorOffer = async (iceRestart = false) => {
-        if (!isCreator || cancelled || pc.signalingState === 'closed') return;
+      const inspectSelectedCandidatePair = async () => {
+        if (cancelled || pcRef.current !== pc) return;
+        try {
+          const stats = await pc.getStats();
+          let activePair: Record<string, unknown> | null = null;
+          const candidates = new Map<string, Record<string, unknown>>();
+          stats.forEach((report) => {
+            if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+              candidates.set(report.id, report as unknown as Record<string, unknown>);
+            } else if (
+              report.type === 'candidate-pair' &&
+              (report.state === 'succeeded' || report.nominated)
+            ) {
+              activePair = report as unknown as Record<string, unknown>;
+            }
+          });
+          if (activePair) {
+            const pair = activePair as Record<string, unknown>;
+            const local = candidates.get(String(pair.localCandidateId ?? ''));
+            const remote = candidates.get(String(pair.remoteCandidateId ?? ''));
+            const localDesc = local
+              ? `${String(local.candidateType ?? '?')}/${String(local.protocol ?? '?')}`
+              : '?';
+            const remoteDesc = remote
+              ? `${String(remote.candidateType ?? '?')}/${String(remote.protocol ?? '?')}`
+              : '?';
+            patchDiag({ selectedCandidatePair: `${localDesc} ↔ ${remoteDesc}` });
+          }
+        } catch {
+          // Ignore stats read errors
+        }
+      };
+
+      const sendCreatorOffer = async (iceRestart = false, force = false) => {
+        if (!isCreator || cancelled || pcRef.current !== pc) return;
+        const now = Date.now();
+        // Prevent rapid back-to-back offers from clobbering an in-flight answer
+        if (!force && now - lastOfferSentAtRef.current < 1500) {
+          return;
+        }
+        lastOfferSentAtRef.current = now;
         try {
           if (pc.signalingState !== 'stable') {
             await pc.setLocalDescription({ type: 'rollback' });
@@ -541,6 +583,7 @@ export function useWebRtcPeer({
           clearTimers();
           setPhase('connected');
           setErrorMessage(null);
+          void inspectSelectedCandidatePair();
         } else if (state === 'checking') {
           setPhase('connecting');
         } else if (state === 'disconnected') {
@@ -577,6 +620,7 @@ export function useWebRtcPeer({
           clearTimers();
           setPhase('connected');
           setErrorMessage(null);
+          void inspectSelectedCandidatePair();
         } else if (pc.connectionState === 'failed') {
           clearTimers();
           setPhase('failed');
@@ -630,27 +674,45 @@ export function useWebRtcPeer({
 
           if (status !== 'SUBSCRIBED') return;
 
-          // Catch up any signals sent in the last 30s before this peer subscribed
-          const recent = await getRecentWebRtcSignals(invitationToken, 30);
+          // Catch up only the latest relevant signals (prevents offer storms from stale history)
+          const recent = await getRecentWebRtcSignals(invitationToken, 20);
           if (cancelled || !mountedRef.current) return;
 
-          let caughtOffer = false;
-          for (const sig of recent) {
-            const dedupId =
-              typeof sig.payload?.clientSignalId === 'string'
-                ? sig.payload.clientSignalId
-                : sig.id;
-            if (sig.signal_type === 'offer') caughtOffer = true;
-            await processSignal(dedupId, sig.sender_id, sig.signal_type, sig.payload ?? {});
-          }
-
           if (isCreator) {
-            // Creator sends fresh offer once subscribed
-            await sendCreatorOffer(reconnectNonce > 0);
-          } else if (!caughtOffer || reconnectNonce > 0) {
-            // Guest notifies creator it is ready to receive a fresh offer
-            patchDiag({ lastEvent: 'Signaling ready — requesting offer from host' });
-            await emitSignal('ready', { ts: Date.now(), reconnect: reconnectNonce > 0 });
+            // Creator ignores historical 'ready' bursts and sends ONE clean initial offer
+            await sendCreatorOffer(reconnectNonce > 0, true);
+          } else {
+            // Guest applies ONLY the single most recent offer (and subsequent ICE candidates)
+            let latestOfferIdx = -1;
+            for (let i = recent.length - 1; i >= 0; i--) {
+              if (recent[i].signal_type === 'offer') {
+                latestOfferIdx = i;
+                break;
+              }
+            }
+
+            if (latestOfferIdx >= 0 && reconnectNonce === 0) {
+              for (let i = latestOfferIdx; i < recent.length; i++) {
+                const sig = recent[i];
+                if (sig.signal_type !== 'offer' && sig.signal_type !== 'ice-candidate') {
+                  continue;
+                }
+                const dedupId =
+                  typeof sig.payload?.clientSignalId === 'string'
+                    ? sig.payload.clientSignalId
+                    : sig.id;
+                await processSignal(
+                  dedupId,
+                  sig.sender_id,
+                  sig.signal_type,
+                  sig.payload ?? {}
+                );
+              }
+            } else {
+              // Request ONE fresh offer from creator
+              patchDiag({ lastEvent: 'Signaling ready — requesting offer from host' });
+              await emitSignal('ready', { ts: Date.now(), reconnect: reconnectNonce > 0 });
+            }
           }
         });
 

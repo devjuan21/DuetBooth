@@ -83,6 +83,8 @@ export function usePhotoboothSession(
   const [captureFeedbackEvent, setCaptureFeedbackEvent] =
     useState<CaptureFeedbackEvent | null>(null);
   const wasPeerOnlineRef = useRef(false);
+  const participantCountRef = useRef(0);
+  participantCountRef.current = state?.participants.length ?? 0;
 
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
     null
@@ -213,6 +215,14 @@ export function usePhotoboothSession(
       .on('broadcast', { event: 'invitation_opened' }, () => {
         setInvitationOpened(true);
       })
+      .on('broadcast', { event: 'participant_joined' }, () => {
+        // Always verify actual persisted participant membership from Postgres
+        void refresh();
+      })
+      .on('broadcast', { event: 'participant_presence_updated' }, () => {
+        // Refresh persisted camera_ready / connection fields from Postgres
+        void refresh();
+      })
       .on('broadcast', { event: 'customization_sync' }, ({ payload }) => {
         const data = payload as CustomizationSyncPatch | undefined;
         if (!data || !data.patch) return;
@@ -250,6 +260,17 @@ export function usePhotoboothSession(
           wasPeerOnlineRef.current = true;
           setPeerDisconnected(false);
           setInvitationOpened(true);
+
+          // If an authenticated guest/creator appears in presence while our local list is < 2, re-fetch from DB
+          const otherMetas = others.flatMap(
+            (k) => (presenceState[k] as Array<{ role?: string }> | undefined) ?? []
+          );
+          const hasAuthenticatedPeer = otherMetas.some(
+            (m) => m.role === 'guest' || m.role === 'creator'
+          );
+          if (hasAuthenticatedPeer && participantCountRef.current < 2) {
+            void refresh();
+          }
         } else if (wasPeerOnlineRef.current) {
           setPeerDisconnected(true);
         }
@@ -262,6 +283,16 @@ export function usePhotoboothSession(
             online_at: new Date().toISOString(),
             role: state?.caller_role ?? 'visitor',
           });
+          // Re-sync state on subscribe/reconnect so no join or capture event is missed
+          void refresh();
+          // Notify creator if this subscriber is the authenticated guest
+          if (state?.caller_role === 'guest' && callerId) {
+            void channel.send({
+              type: 'broadcast',
+              event: 'participant_joined',
+              payload: { participantId: callerId, role: 'guest', ts: Date.now() },
+            });
+          }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setConnectionState('reconnecting');
         }
@@ -285,6 +316,30 @@ export function usePhotoboothSession(
       channelRef.current = null;
     };
   }, [sessionId, callerId, invitationToken, refresh, state?.caller_role]);
+
+  // Lightweight fallback re-sync ONLY while waiting for the 2nd participant to join
+  // (guarantees transition even if a Realtime broadcast packet is dropped on mobile handoff)
+  const participantCount = state?.participants.length ?? 0;
+  const sessionStatus = state?.session.status;
+  useEffect(() => {
+    if (!sessionId || !invitationToken) return;
+    if (participantCount >= 2) return;
+    if (
+      sessionStatus === 'completed' ||
+      sessionStatus === 'cancelled' ||
+      sessionStatus === 'expired'
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    }, 3000);
+
+    return () => window.clearInterval(timer);
+  }, [sessionId, invitationToken, participantCount, sessionStatus, refresh]);
 
   const broadcastEvent = useCallback(
     (event: string, payload?: Record<string, unknown>) => {

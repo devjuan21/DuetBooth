@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowRight, RefreshCw, Video } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
-import { GUEST_STEPS, StepTracker } from '../components/StepTracker';
+import { COLLABORATIVE_STEPS, StepTracker } from '../components/StepTracker';
 import { useToast } from '../components/ToastProvider';
 import { CollageResultView } from '../components/CollageResultView';
 import { LivePhotoboothStudio } from '../components/LivePhotoboothStudio';
@@ -48,6 +48,9 @@ export function JoinSessionPage() {
   const guest = participants.find((p) => p.participant_role === 'guest');
   const bothSubmitted =
     creator?.status === 'submitted' && guest?.status === 'submitted';
+  const bothCamerasReady = Boolean(
+    creator?.camera_ready && guest?.camera_ready
+  );
 
   const readyNotifiedRef = useRef(false);
 
@@ -76,7 +79,13 @@ export function JoinSessionPage() {
     setJoinError(null);
     setJoining(true);
     try {
-      await joinPhotoboothSession(token, trimmed);
+      const joined = await joinPhotoboothSession(token, trimmed);
+      // Immediately notify host over Realtime Broadcast after DB persistence succeeds
+      broadcastEvent('participant_joined', {
+        participantId: joined.participantId,
+        role: 'guest',
+        ts: Date.now(),
+      });
       showToast('Joined live booth! Connecting cameras…', 'success');
       await refresh();
     } catch (err) {
@@ -137,15 +146,9 @@ export function JoinSessionPage() {
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
         <Navbar variant={studioStage === 'result' ? 'result' : 'waiting'} />
         <StepTracker
-          steps={GUEST_STEPS}
-          currentStepId={studioStage}
-          hint={
-            studioStage === 'template'
-              ? 'Customize your shared Polaroid template'
-              : studioStage === 'text'
-              ? 'Add optional text'
-              : 'Download or share your strip'
-          }
+          steps={COLLABORATIVE_STEPS}
+          currentStepId={studioStage === 'template' ? 'template' : 'text'}
+          allCompleted={studioStage === 'result'}
         />
         <div className="flex-1">
           <CollageResultView
@@ -172,9 +175,8 @@ export function JoinSessionPage() {
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
         <Navbar variant="camera" />
         <StepTracker
-          steps={GUEST_STEPS}
-          currentStepId="capture"
-          hint={`Live 2-camera capture (${session.photo_count} photos each)`}
+          steps={COLLABORATIVE_STEPS}
+          currentStepId={bothCamerasReady ? 'capture' : 'join'}
         />
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:px-8">
           <LivePhotoboothStudio
@@ -203,11 +205,7 @@ export function JoinSessionPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
       <Navbar variant="setup" />
-      <StepTracker
-        steps={GUEST_STEPS}
-        currentStepId="join"
-        hint={`${session.photo_count} synchronized photos together`}
-      />
+      <StepTracker steps={COLLABORATIVE_STEPS} currentStepId="join" />
 
       <main className="mx-auto w-full max-w-xl flex-1 px-4 py-12 sm:px-6 lg:px-8">
         <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-6 sm:p-8">

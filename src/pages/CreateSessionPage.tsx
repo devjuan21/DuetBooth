@@ -4,7 +4,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import {
-  CREATOR_STEPS,
+  COLLABORATIVE_STEPS,
   IN_PERSON_STEPS,
   StepTracker,
 } from '../components/StepTracker';
@@ -82,7 +82,9 @@ export function CreateSessionPage() {
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<string | null>(null);
 
   const isInPerson = boothMode === 'in-person';
-  const activeSteps = isInPerson ? IN_PERSON_STEPS : CREATOR_STEPS;
+  const activeSteps = isInPerson ? IN_PERSON_STEPS : COLLABORATIVE_STEPS;
+  const activeStepId =
+    step === 'mode' || step === 'count' || step === 'style' ? 'photos' : step;
   const isCaptureStep = step === 'capture-p1' || step === 'capture-p2';
   const isStudioStep = step === 'template' || step === 'text' || step === 'result';
 
@@ -295,23 +297,6 @@ export function CreateSessionPage() {
     partnerPhotos,
   ]);
 
-  const stepHint =
-    step === 'mode'
-      ? 'In-person or remote'
-      : step === 'count'
-      ? 'Choose your photo count'
-      : step === 'style'
-      ? 'Optional camera layout'
-      : step === 'capture-p1'
-      ? `${displayName.trim() || 'Person 1'} · ${photoCount} photos`
-      : step === 'capture-p2'
-      ? `${partnerName.trim() || 'Person 2'} · ${photoCount} photos`
-      : step === 'template'
-      ? 'Customize your layout & theme'
-      : step === 'text'
-      ? 'Add optional text'
-      : 'Preview & download';
-
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
       <Navbar
@@ -324,7 +309,11 @@ export function CreateSessionPage() {
         }
         onGuardNavigation={handleGuardNavigation}
       />
-      <StepTracker steps={activeSteps} currentStepId={step} hint={stepHint} />
+      <StepTracker
+        steps={activeSteps}
+        currentStepId={activeStepId}
+        allCompleted={!isInPerson && step === 'result'}
+      />
 
       {isStudioStep && isInPerson && localStudioData ? (
         <div className="flex-1">
