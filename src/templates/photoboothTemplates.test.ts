@@ -210,4 +210,16 @@ describe('photoboothTemplates', () => {
     expect(staleFourCap.isHeartGuide).toBe(false);
     expect(staleFourCap.canEditFrameLayout).toBe(true);
   });
+
+  it('defines per-template defaultTextPosition across all templates with both top and bottom placements', () => {
+    const positions = new Set<string>();
+    for (const tpl of PHOTOBOOTH_TEMPLATES) {
+      expect(['top', 'bottom']).toContain(tpl.defaultTextPosition);
+      positions.add(tpl.defaultTextPosition);
+    }
+    expect(positions.has('top')).toBe(true);
+    expect(positions.has('bottom')).toBe(true);
+    expect(getTemplateById('clean-editorial').defaultTextPosition).toBe('top');
+    expect(getTemplateById('minimalist-white').defaultTextPosition).toBe('bottom');
+  });
 });

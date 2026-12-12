@@ -932,7 +932,7 @@ export async function composeCollaborativeCollage(
   const fontStyle: FontStyle = customization?.fontStyle ?? template.fontStyle;
   const fontSize: FontSize = customization?.fontSize ?? 'medium';
   const textAlign: TextAlignment = customization?.textAlign ?? 'center';
-  const textPosition: TextPosition = customization?.textPosition ?? 'bottom';
+  const textPosition: TextPosition = template.defaultTextPosition;
   const textColor = customization?.textColor || template.textColor;
   const showDate = customization?.showDate !== false;
 

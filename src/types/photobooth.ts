@@ -256,6 +256,7 @@ export interface PhotoboothTemplate {
   photoFilter: 'none' | 'grayscale' | 'warm-film' | 'soft-pastel' | 'faded-vintage';
   decorativeElements: DecorativeElement;
   fontStyle: FontStyle;
+  defaultTextPosition: TextPosition;
   swatchColors: [string, string, string];
 }
 
@@ -298,7 +299,6 @@ export interface TemplateCustomization {
   fontStyle?: FontStyle;
   fontSize?: FontSize;
   textAlign?: TextAlignment;
-  textPosition?: TextPosition;
   textColor?: string;
 }
 

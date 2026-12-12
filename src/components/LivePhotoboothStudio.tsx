@@ -146,7 +146,35 @@ export function LivePhotoboothStudio({
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [remotePlayBlocked, setRemotePlayBlocked] = useState(false);
+  const [devDiagnosticsEnabled, setDevDiagnosticsEnabled] = useState<boolean>(() => {
+    if (import.meta.env.DEV) return true;
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('debug') === 'webrtc') return true;
+    try {
+      return window.localStorage.getItem('duetbooth:dev-diagnostics') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+
+  // Developer-only keyboard shortcut (Ctrl+Shift+D) to toggle diagnostics visibility
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setDevDiagnosticsEnabled((enabled) => {
+          const next = !enabled;
+          if (next) setShowDiagnostics(true);
+          else setShowDiagnostics(false);
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -1301,73 +1329,75 @@ export function LivePhotoboothStudio({
         </div>
       </section>
 
-      {/* Collapsible WebRTC Connection Diagnostics */}
-      <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] px-4 py-2.5">
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics((prev) => !prev)}
-          aria-expanded={showDiagnostics}
-          className="flex w-full items-center justify-between text-left font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-        >
-          <span>Connection Diagnostics ({diagnostics.iceProvider})</span>
-          <span>{showDiagnostics ? 'Hide' : 'Show'}</span>
-        </button>
+      {/* Developer-Only WebRTC Connection Diagnostics (hidden by default in production) */}
+      {devDiagnosticsEnabled && (
+        <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setShowDiagnostics((prev) => !prev)}
+            aria-expanded={showDiagnostics}
+            className="flex w-full items-center justify-between text-left font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+          >
+            <span>Dev · Connection Diagnostics ({diagnostics.iceProvider})</span>
+            <span>{showDiagnostics ? 'Hide' : 'Show'}</span>
+          </button>
 
-        {showDiagnostics && (
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--color-hairline)] pt-3 font-mono text-[11px] sm:grid-cols-4">
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Role</dt>
-              <dd className="text-[var(--color-ink)]">{callerRole}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Channel</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.signalingChannelStatus}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Signaling</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.signalingState}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">ICE Gathering</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.iceGatheringState}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">ICE State</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.iceConnectionState}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Peer State</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.connectionState}</dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Offers / Answers</dt>
-              <dd className="text-[var(--color-ink)]">
-                O:{diagnostics.offersSent}↑/{diagnostics.offersReceived}↓ · A:{diagnostics.answersSent}↑/{diagnostics.answersReceived}↓
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">ICE Candidates</dt>
-              <dd className="text-[var(--color-ink)]">
-                {diagnostics.iceCandidatesSent}↑ / {diagnostics.iceCandidatesReceived}↓ ({diagnostics.iceCandidatesAdded} ok, {diagnostics.iceCandidatesQueued} q)
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">Streams</dt>
-              <dd className="text-[var(--color-ink)]">
-                Local:{diagnostics.hasLocalStream ? 'yes' : 'no'} · Remote:{diagnostics.hasRemoteStream ? `${diagnostics.remoteTrackCount}tk` : 'no'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--color-ink-muted)]">ICE Pair</dt>
-              <dd className="text-[var(--color-ink)]">{diagnostics.selectedCandidatePair}</dd>
-            </div>
-            <div className="col-span-2">
-              <dt className="text-[var(--color-ink-muted)]">Last Event</dt>
-              <dd className="truncate text-[var(--color-ink)]">{diagnostics.lastEvent}</dd>
-            </div>
-          </dl>
-        )}
-      </div>
+          {showDiagnostics && (
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--color-hairline)] pt-3 font-mono text-[11px] sm:grid-cols-4">
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Role</dt>
+                <dd className="text-[var(--color-ink)]">{callerRole}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Channel</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.signalingChannelStatus}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Signaling</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.signalingState}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">ICE Gathering</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.iceGatheringState}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">ICE State</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.iceConnectionState}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Peer State</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.connectionState}</dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Offers / Answers</dt>
+                <dd className="text-[var(--color-ink)]">
+                  O:{diagnostics.offersSent}↑/{diagnostics.offersReceived}↓ · A:{diagnostics.answersSent}↑/{diagnostics.answersReceived}↓
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">ICE Candidates</dt>
+                <dd className="text-[var(--color-ink)]">
+                  {diagnostics.iceCandidatesSent}↑ / {diagnostics.iceCandidatesReceived}↓ ({diagnostics.iceCandidatesAdded} ok, {diagnostics.iceCandidatesQueued} q)
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">Streams</dt>
+                <dd className="text-[var(--color-ink)]">
+                  Local:{diagnostics.hasLocalStream ? 'yes' : 'no'} · Remote:{diagnostics.hasRemoteStream ? `${diagnostics.remoteTrackCount}tk` : 'no'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[var(--color-ink-muted)]">ICE Pair</dt>
+                <dd className="text-[var(--color-ink)]">{diagnostics.selectedCandidatePair}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[var(--color-ink-muted)]">Last Event</dt>
+                <dd className="truncate text-[var(--color-ink)]">{diagnostics.lastEvent}</dd>
+              </div>
+            </dl>
+          )}
+        </div>
+      )}
     </div>
   );
 }

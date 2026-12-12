@@ -23,7 +23,6 @@ import type {
   TemplateCustomization,
   TemplateId,
   TextAlignment,
-  TextPosition,
 } from '../types/photobooth';
 
 interface TemplateAndTextStudioProps {
@@ -120,7 +119,6 @@ export function TemplateAndTextStudio({
       textColor: '',
       fontSize: 'medium',
       textAlign: 'center',
-      textPosition: 'bottom',
       showDate: true,
     });
   };
@@ -430,65 +428,34 @@ export function TemplateAndTextStudio({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
-                    Text Alignment
-                  </span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'left', Icon: AlignLeft },
-                        { id: 'center', Icon: AlignCenter },
-                        { id: 'right', Icon: AlignRight },
-                      ] as { id: TextAlignment; Icon: typeof AlignLeft }[]
-                    ).map(({ id, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-label={`Align ${id}`}
-                        onClick={() =>
-                          onChangeCustomization({ ...customization, textAlign: id })
-                        }
-                        className={`flex h-9 items-center justify-center border ${
-                          (customization.textAlign ?? 'center') === id
-                            ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
-                            : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
-                    Text Position
-                  </span>
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        { id: 'bottom', label: 'Bottom' },
-                        { id: 'top', label: 'Top' },
-                      ] as { id: TextPosition; label: string }[]
-                    ).map((pos) => (
-                      <button
-                        key={pos.id}
-                        type="button"
-                        onClick={() =>
-                          onChangeCustomization({ ...customization, textPosition: pos.id })
-                        }
-                        className={`h-9 border text-xs font-medium ${
-                          (customization.textPosition ?? 'bottom') === pos.id
-                            ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
-                            : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]'
-                        }`}
-                      >
-                        {pos.label}
-                      </button>
-                    ))}
-                  </div>
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-[var(--color-ink-muted)]">
+                  Text Alignment
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'left', Icon: AlignLeft },
+                      { id: 'center', Icon: AlignCenter },
+                      { id: 'right', Icon: AlignRight },
+                    ] as { id: TextAlignment; Icon: typeof AlignLeft }[]
+                  ).map(({ id, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={`Align ${id}`}
+                      onClick={() =>
+                        onChangeCustomization({ ...customization, textAlign: id })
+                      }
+                      className={`flex h-9 items-center justify-center border ${
+                        (customization.textAlign ?? 'center') === id
+                          ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
+                          : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  ))}
                 </div>
               </div>
 

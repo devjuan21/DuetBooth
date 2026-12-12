@@ -4,6 +4,7 @@ import type {
   PhotoboothTemplate,
   TemplateCategory,
   TemplateId,
+  TextPosition,
 } from '../types/photobooth';
 
 export const TEMPLATE_CATEGORIES: {
@@ -38,8 +39,53 @@ export const TEMPLATE_CATEGORIES: {
   },
 ];
 
-type RawPhotoboothTemplate = Omit<PhotoboothTemplate, 'supportedFrameCounts'> & {
+type RawPhotoboothTemplate = Omit<
+  PhotoboothTemplate,
+  'supportedFrameCounts' | 'defaultTextPosition'
+> & {
   supportedFrameCounts?: FrameCount[];
+  defaultTextPosition?: TextPosition;
+};
+
+/**
+ * Per-template editorial text/caption placement.
+ * Editorial, film contact-sheet, luxury, and stationery styles place titles at
+ * the top; classic Polaroid, retro, and scrapbook styles place captions below.
+ */
+const TEMPLATE_TEXT_POSITIONS: Record<TemplateId, TextPosition> = {
+  // Minimalist
+  'minimalist-white': 'bottom',
+  'warm-ivory': 'bottom',
+  'cream-aesthetic': 'bottom',
+  'soft-beige': 'bottom',
+  'black-and-white': 'top',
+  'clean-editorial': 'top',
+  // Vintage
+  'vintage-film': 'top',
+  'classic-retro': 'bottom',
+  'old-photograph': 'bottom',
+  'warm-brown': 'bottom',
+  'faded-vintage': 'bottom',
+  'modern-polaroid': 'bottom',
+  // Romantic
+  'pastel-aesthetic': 'bottom',
+  'dusty-rose': 'bottom',
+  'soft-lavender': 'bottom',
+  'romantic-floral': 'bottom',
+  'pastel-hearts': 'bottom',
+  'love-letter': 'top',
+  // Premium
+  'champagne-gold': 'top',
+  'luxury-black': 'top',
+  'elegant-marble': 'top',
+  'pearl-white': 'bottom',
+  // Cute Aesthetic
+  'pastel-blue': 'bottom',
+  'butter-yellow': 'bottom',
+  'soft-mint': 'bottom',
+  'pink-gingham': 'bottom',
+  'tiny-stars': 'top',
+  'cute-scrapbook': 'bottom',
 };
 
 const RAW_PHOTOBOOTH_TEMPLATES: RawPhotoboothTemplate[] = [
@@ -674,6 +720,8 @@ export const PHOTOBOOTH_TEMPLATES: PhotoboothTemplate[] =
   RAW_PHOTOBOOTH_TEMPLATES.map((template) => ({
     ...template,
     supportedFrameCounts: template.supportedFrameCounts ?? [4, 6, 8],
+    defaultTextPosition:
+      template.defaultTextPosition ?? TEMPLATE_TEXT_POSITIONS[template.id],
   }));
 
 export function getRequiredFrameCount(photoCount: PhotoCount): FrameCount {
