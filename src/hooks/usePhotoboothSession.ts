@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import {
   fetchSessionByToken,
   getSignedMediaUrls,
+  measureServerClockOffsetMs,
 } from '../services/photoboothService';
 import type {
   PhotoboothParticipant,
@@ -34,6 +35,7 @@ export interface UsePhotoboothSessionReturn {
   peerOnline: boolean;
   invitationOpened: boolean;
   peerDisconnected: boolean;
+  serverClockOffsetMs: number;
   refresh: () => Promise<void>;
   broadcastEvent: (event: string, payload?: Record<string, unknown>) => void;
   remoteCustomizationPatch: CustomizationSyncPatch | null;
@@ -53,6 +55,7 @@ export function usePhotoboothSession(
   const [peerOnline, setPeerOnline] = useState(false);
   const [invitationOpened, setInvitationOpened] = useState(false);
   const [peerDisconnected, setPeerDisconnected] = useState(false);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [remoteCustomizationPatch, setRemoteCustomizationPatch] =
     useState<CustomizationSyncPatch | null>(null);
   const wasPeerOnlineRef = useRef(false);
@@ -91,6 +94,12 @@ export function usePhotoboothSession(
         setErrorCode(null);
         setErrorMessage(null);
         setState(res.data);
+        if (res.data.server_now) {
+          const serverMs = new Date(res.data.server_now).getTime();
+          if (Number.isFinite(serverMs)) {
+            setServerClockOffsetMs(Math.round(serverMs - Date.now()));
+          }
+        }
         await resolveMedia(res.data);
       }
     } catch (err) {
@@ -106,6 +115,11 @@ export function usePhotoboothSession(
   useEffect(() => {
     setLoading(true);
     void refresh();
+    void measureServerClockOffsetMs()
+      .then((offset) => setServerClockOffsetMs(offset))
+      .catch(() => {
+        // Fallback to 0 offset if server time RPC is unavailable
+      });
   }, [refresh]);
 
   // Subscribe to Realtime changes once we know the session ID
@@ -253,6 +267,7 @@ export function usePhotoboothSession(
     peerOnline,
     invitationOpened,
     peerDisconnected,
+    serverClockOffsetMs,
     refresh,
     broadcastEvent,
     remoteCustomizationPatch,

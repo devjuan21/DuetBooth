@@ -41,6 +41,7 @@ export function useCamera() {
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
   const [facingMode, setFacingMode] = useState<FacingMode>('user');
   const [canSwitchCamera, setCanSwitchCamera] = useState(false);
   const [error, setError] = useState<CameraErrorState | null>(null);
@@ -58,6 +59,7 @@ export function useCamera() {
     requestSeqRef.current += 1;
     stopStreamTracks(streamRef.current);
     streamRef.current = null;
+    setActiveStream(null);
     if (videoRef.current) {
       videoRef.current.pause();
       videoRef.current.srcObject = null;
@@ -205,6 +207,7 @@ export function useCamera() {
         });
 
         streamRef.current = stream;
+        setActiveStream(stream);
         setFacingMode(requestedMode);
 
         if (videoRef.current) {
@@ -368,6 +371,8 @@ export function useCamera() {
   return {
     videoRef,
     setVideoRef,
+    streamRef,
+    activeStream,
     isStreaming,
     isStarting,
     facingMode,

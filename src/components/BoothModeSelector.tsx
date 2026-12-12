@@ -34,7 +34,7 @@ const MODE_OPTIONS: {
       'Invite your friend through a private link. Each of you can take photos using your own device.',
     highlights: [
       'Private invite link & QR code',
-      'Real-time Waiting Room sync',
+      'Live 2-camera WebRTC booth or async',
       'Customize your final strip together',
     ],
   },

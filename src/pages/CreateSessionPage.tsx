@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, ArrowRight, Check } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Video } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import {
@@ -168,7 +168,38 @@ export function CreateSessionPage() {
     setStep('style');
   };
 
-  // ONLINE MODE: create remote session, upload photos, navigate to Waiting Room
+  // ONLINE MODE (LIVE WEBRTC): create live session immediately and enter dual-camera studio
+  const handleLaunchLiveBooth = async () => {
+    const trimmed = displayName.trim();
+    if (!trimmed || !photoCount || isSubmitting) return;
+
+    const safeStyle = sanitizePhotoStyleForCount(photoStyle, photoCount);
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const created = await createPhotoboothSession(
+        trimmed,
+        'classic-retro',
+        photoCount,
+        safeStyle,
+        'live'
+      );
+      saveSessionCustomization(created.session.invitation_token, {
+        arrangement: undefined,
+      });
+      showToast('Live 2-camera booth created! Invite your friend to join.', 'success');
+      navigate(`/session/${created.session.invitation_token}`);
+    } catch (err) {
+      setIsSubmitting(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to launch live photobooth. Please check your connection.'
+      );
+    }
+  };
+
+  // ONLINE MODE (ASYNC): create remote session, upload photos, navigate to Waiting Room
   const handleConfirmOnlinePhotos = async (photos: CapturedPhoto[]) => {
     const trimmed = displayName.trim();
     if (!trimmed || !photoCount || photos.length !== photoCount) return;
@@ -559,10 +590,10 @@ export function CreateSessionPage() {
             />
           )}
 
-          {/* STEP 3 (ONLINE) — TAKE PHOTOS & INVITE */}
+          {/* STEP 3 (ONLINE) — TAKE PHOTOS & INVITE (OR LAUNCH LIVE WEBRTC BOOTH) */}
           {step === 'capture' && photoCount && (
             <div>
-              <div className="mb-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setStep('style')}
@@ -571,6 +602,20 @@ export function CreateSessionPage() {
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   Back to Photo Style
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleLaunchLiveBooth()}
+                  disabled={isSubmitting}
+                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-xs font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40 sm:text-sm"
+                >
+                  <Video className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {isSubmitting
+                      ? 'Launching Live Booth…'
+                      : 'Launch Live 2-Camera Booth (WebRTC)'}
+                  </span>
                 </button>
               </div>
 

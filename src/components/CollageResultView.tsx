@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlignCenter,
@@ -25,7 +25,10 @@ import {
   TEMPLATE_CATEGORIES,
 } from '../templates/photoboothTemplates';
 import { getSessionCustomization, saveSessionCustomization } from '../lib/sessionStorage';
-import { uploadAndSaveCollage } from '../services/photoboothService';
+import {
+  updateSharedCustomization,
+  uploadAndSaveCollage,
+} from '../services/photoboothService';
 import type { CustomizationSyncPatch } from '../hooks/usePhotoboothSession';
 import {
   InteractiveCollageEditor,
@@ -107,7 +110,14 @@ export function CollageResultView({
   stage = 'template',
   onStageChange,
 }: CollageResultViewProps) {
-  const savedCustom = getSessionCustomization(session.invitation_token);
+  const savedCustom = {
+    ...(getSessionCustomization(session.invitation_token) ?? {}),
+    ...(session.shared_customization ?? {}),
+  };
+  const lastSharedJsonRef = useRef<string>(
+    JSON.stringify(session.shared_customization ?? {})
+  );
+  const skipNextSyncRef = useRef<boolean>(true);
   const capabilities = getSessionEditingCapabilities(
     session.photo_style,
     session.photo_count
@@ -198,6 +208,7 @@ export function CollageResultView({
   useEffect(() => {
     if (!remoteCustomizationPatch?.patch) return;
     const { patch } = remoteCustomizationPatch;
+    skipNextSyncRef.current = true;
     if (patch.templateId) {
       setSelectedTemplateId(patch.templateId);
     }
@@ -218,13 +229,48 @@ export function CollageResultView({
     });
   }, [remoteCustomizationPatch, capabilities.canEditFrameLayout]);
 
-  const emitSyncPatch = (patch: Partial<TemplateCustomization>) => {
-    if (!broadcastEvent) return;
-    broadcastEvent('customization_sync', {
-      senderId: callerId ?? 'local',
-      ts: Date.now(),
-      patch,
+  // Sync durable shared_customization updates arriving via Postgres Realtime
+  useEffect(() => {
+    if (isLocalSession || !session.shared_customization) return;
+    const incomingJson = JSON.stringify(session.shared_customization);
+    if (incomingJson === lastSharedJsonRef.current) return;
+    lastSharedJsonRef.current = incomingJson;
+
+    const patch = session.shared_customization;
+    skipNextSyncRef.current = true;
+    if (patch.templateId) {
+      setSelectedTemplateId(patch.templateId);
+    }
+    setCustomization((prev) => {
+      const sanitizedPatch: Partial<TemplateCustomization> = { ...patch };
+      if (!capabilities.canEditFrameLayout) {
+        delete sanitizedPatch.layoutId;
+        delete sanitizedPatch.arrangement;
+        delete sanitizedPatch.spacing;
+      }
+      return {
+        ...prev,
+        ...sanitizedPatch,
+        framePlacements: sanitizedPatch.framePlacements
+          ? { ...(prev.framePlacements ?? {}), ...sanitizedPatch.framePlacements }
+          : prev.framePlacements,
+      };
     });
+  }, [session.shared_customization, isLocalSession, capabilities.canEditFrameLayout]);
+
+  const emitSyncPatch = (patch: Partial<TemplateCustomization>) => {
+    if (broadcastEvent) {
+      broadcastEvent('customization_sync', {
+        senderId: callerId ?? 'local',
+        ts: Date.now(),
+        patch,
+      });
+    }
+    if (!isLocalSession) {
+      void updateSharedCustomization(session.invitation_token, patch).catch(() => {
+        // Non-fatal; Realtime broadcast still delivered live update
+      });
+    }
   };
 
   const handleUpdateSlot = (slotIndex: number, next: FramePlacement) => {
@@ -287,19 +333,37 @@ export function CollageResultView({
   };
 
   useEffect(() => {
-    saveSessionCustomization(session.invitation_token, {
+    const snapshot: TemplateCustomization = {
       ...customization,
       layoutId: capabilities.canEditFrameLayout ? customization.layoutId : undefined,
       arrangement: capabilities.canEditFrameLayout
         ? customization.arrangement
         : 'side-by-side',
       templateId: selectedTemplateId,
-    });
+    };
+    saveSessionCustomization(session.invitation_token, snapshot);
+
+    if (isLocalSession) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const nextJson = JSON.stringify(snapshot);
+      if (nextJson === lastSharedJsonRef.current) return;
+      lastSharedJsonRef.current = nextJson;
+      emitSyncPatch(snapshot);
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     session.invitation_token,
     customization,
     selectedTemplateId,
     capabilities.canEditFrameLayout,
+    isLocalSession,
   ]);
 
   const handleSelectTemplate = (newId: TemplateId) => {

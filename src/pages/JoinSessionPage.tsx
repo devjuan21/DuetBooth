@@ -8,6 +8,7 @@ import { ConfirmLeaveDialog } from '../components/ConfirmLeaveDialog';
 import { useToast } from '../components/ToastProvider';
 import { CameraBooth } from '../components/CameraBooth';
 import { CollageResultView } from '../components/CollageResultView';
+import { LivePhotoboothStudio } from '../components/LivePhotoboothStudio';
 import { usePhotoboothSession } from '../hooks/usePhotoboothSession';
 import {
   joinPhotoboothSession,
@@ -31,10 +32,15 @@ export function JoinSessionPage() {
     photos,
     result,
     callerRole,
+    callerId,
     signedUrls,
     connectionState,
+    peerOnline,
+    peerDisconnected,
+    serverClockOffsetMs,
     refresh,
     broadcastEvent,
+    remoteCustomizationPatch,
   } = usePhotoboothSession(token);
 
   const [guestName, setGuestName] = useState('');
@@ -198,6 +204,9 @@ export function JoinSessionPage() {
             photos={photos}
             result={result}
             signedUrls={signedUrls}
+            callerId={callerId}
+            broadcastEvent={broadcastEvent}
+            remoteCustomizationPatch={remoteCustomizationPatch}
             stage={studioStage}
             onStageChange={setStudioStage}
           />
@@ -232,7 +241,42 @@ export function JoinSessionPage() {
     );
   }
 
-  // Guest joined -> Step 2: Take Photos
+  // Guest joined -> LIVE WEBRTC COLLABORATIVE STUDIO
+  if (
+    callerRole === 'guest' &&
+    guest &&
+    callerId &&
+    session.capture_mode === 'live'
+  ) {
+    return (
+      <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
+        <Navbar variant="camera" />
+        <StepTracker
+          steps={GUEST_STEPS}
+          currentStepId="capture"
+          hint={`Live 2-camera capture (${session.photo_count} photos each)`}
+        />
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:px-8">
+          <LivePhotoboothStudio
+            session={session}
+            participants={participants}
+            photos={photos}
+            signedUrls={signedUrls}
+            callerRole="guest"
+            callerId={callerId}
+            connectionState={connectionState}
+            peerOnline={peerOnline}
+            peerDisconnected={peerDisconnected}
+            serverClockOffsetMs={serverClockOffsetMs}
+            refresh={refresh}
+          />
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  // Guest joined -> Step 2: Take Photos (Async mode)
   if (callerRole === 'guest' && guest) {
     return (
       <div className="flex min-h-dvh flex-col bg-[var(--color-linen)]">
@@ -347,7 +391,13 @@ export function JoinSessionPage() {
                 disabled={joining || !guestName.trim()}
                 className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                <span>{joining ? 'Joining Session…' : 'Join & Open Camera'}</span>
+                <span>
+                  {joining
+                    ? 'Joining Session…'
+                    : session.capture_mode === 'live'
+                    ? 'Join Live 2-Camera Booth'
+                    : 'Join & Open Camera'}
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>

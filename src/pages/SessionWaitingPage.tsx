@@ -20,6 +20,7 @@ import {
   CollageResultView,
   type CollaborativeStudioStage,
 } from '../components/CollageResultView';
+import { LivePhotoboothStudio } from '../components/LivePhotoboothStudio';
 import { usePhotoboothSession } from '../hooks/usePhotoboothSession';
 import { cancelPhotoboothSession } from '../services/photoboothService';
 
@@ -41,6 +42,7 @@ export function SessionWaitingPage() {
     peerOnline,
     invitationOpened,
     peerDisconnected,
+    serverClockOffsetMs,
     refresh,
     broadcastEvent,
     remoteCustomizationPatch,
@@ -202,6 +204,41 @@ export function SessionWaitingPage() {
             onStageChange={setStudioStage}
           />
         </div>
+        <Footer />
+      </div>
+    );
+  }
+
+  // LIVE WEBRTC COLLABORATIVE STUDIO (when capture_mode === 'live' and both haven't finalized yet)
+  if (session.capture_mode === 'live' && callerRole && callerId) {
+    return (
+      <div className="flex min-h-dvh flex-col bg-[var(--color-linen)] text-[var(--color-ink)]">
+        <Navbar variant="camera" />
+        <StepTracker
+          steps={CREATOR_STEPS}
+          currentStepId={guest ? 'capture' : 'invite'}
+          hint={
+            guest
+              ? 'Live 2-camera synced capture'
+              : 'Share your invite link so your friend can join live'
+          }
+        />
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:px-8">
+          <LivePhotoboothStudio
+            session={session}
+            participants={participants}
+            photos={photos}
+            signedUrls={signedUrls}
+            callerRole={callerRole}
+            callerId={callerId}
+            connectionState={connectionState}
+            peerOnline={peerOnline}
+            peerDisconnected={peerDisconnected}
+            serverClockOffsetMs={serverClockOffsetMs}
+            refresh={refresh}
+            onCancelInvitation={callerRole === 'creator' ? handleCancel : undefined}
+          />
+        </main>
         <Footer />
       </div>
     );

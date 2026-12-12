@@ -2,6 +2,36 @@ export type PhotoCount = 2 | 3 | 4;
 
 export type BoothMode = 'in-person' | 'online';
 
+export type CaptureMode = 'async' | 'live';
+
+export type WebRtcSignalType =
+  | 'offer'
+  | 'answer'
+  | 'ice-candidate'
+  | 'bye'
+  | 'renegotiate';
+
+export interface SyncedCaptureState {
+  capture_id?: string;
+  photo_order?: number;
+  target?: 'both' | 'creator' | 'guest';
+  initiated_by?: string;
+  initiated_role?: ParticipantRole;
+  scheduled_at?: string;
+  capture_at?: string;
+  delay_ms?: number;
+  status?: 'idle' | 'counting' | 'captured';
+}
+
+export interface WebRtcSignalRecord {
+  id: string;
+  session_id: string;
+  sender_id: string;
+  signal_type: WebRtcSignalType;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
 export type FrameCount = 4 | 6 | 8;
 
 export type LayoutId =
@@ -66,6 +96,9 @@ export interface PhotoboothSession {
   template_id: TemplateId;
   photo_count: PhotoCount;
   photo_style?: PhotoStyleId;
+  capture_mode?: CaptureMode;
+  capture_state?: SyncedCaptureState;
+  shared_customization?: TemplateCustomization;
   status: SessionStatus;
   created_at: string;
   expires_at: string;
@@ -78,6 +111,9 @@ export interface PhotoboothParticipant {
   display_name: string;
   participant_role: ParticipantRole;
   status: ParticipantStatus;
+  is_connected?: boolean;
+  camera_ready?: boolean;
+  last_seen_at?: string;
   joined_at: string;
   submitted_at: string | null;
 }
@@ -106,6 +142,7 @@ export interface SessionStatePayload {
   result: PhotoboothResult | null;
   caller_role: ParticipantRole | null;
   caller_id: string | null;
+  server_now?: string;
 }
 
 export type TemplateCategory =

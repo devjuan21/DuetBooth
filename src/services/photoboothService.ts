@@ -10,6 +10,7 @@ import {
   sanitizePhotoStyleForCount,
 } from '../templates/heartLayout';
 import type {
+  CaptureMode,
   ParticipantRole,
   ParticipantStatus,
   PhotoCount,
@@ -17,7 +18,10 @@ import type {
   PhotoboothSession,
   SessionStatePayload,
   SessionStatus,
+  SyncedCaptureState,
+  TemplateCustomization,
   TemplateId,
+  WebRtcSignalType,
 } from '../types/photobooth';
 
 const MEDIA_BUCKET = 'photobooth-media';
@@ -35,7 +39,8 @@ export async function createPhotoboothSession(
   creatorName: string,
   templateId: TemplateId,
   photoCount: PhotoCount,
-  photoStyle: PhotoStyleId = 'free-style'
+  photoStyle: PhotoStyleId = 'free-style',
+  captureMode: CaptureMode = 'async'
 ): Promise<{ session: PhotoboothSession; participantId: string }> {
   const client = requireSupabase();
   await ensureAnonymousAuth();
@@ -51,7 +56,20 @@ export async function createPhotoboothSession(
     p_template_id: templateId,
     p_photo_count: photoCount,
     p_photo_style: photoStyle,
+    p_capture_mode: captureMode,
   });
+
+  // Fallback if 005_webrtc_live_collaboration.sql migration has not been applied yet
+  if (error && error.message.includes('create_photobooth_session')) {
+    const fallback4 = await client.rpc('create_photobooth_session', {
+      p_creator_name: creatorName.trim(),
+      p_template_id: templateId,
+      p_photo_count: photoCount,
+      p_photo_style: photoStyle,
+    });
+    data = fallback4.data;
+    error = fallback4.error;
+  }
 
   // Fallback if 003_photo_style.sql migration has not been applied yet
   if (error && error.message.includes('create_photobooth_session')) {
@@ -71,6 +89,7 @@ export async function createPhotoboothSession(
   const session = {
     ...(data.session as PhotoboothSession),
     photo_style: (data.session as PhotoboothSession).photo_style ?? photoStyle,
+    capture_mode: (data.session as PhotoboothSession).capture_mode ?? captureMode,
   };
 
   if (session.photo_count !== photoCount) {
@@ -330,4 +349,193 @@ export async function cancelPhotoboothSession(invitationToken: string): Promise<
   if (error) {
     throw new Error(error.message);
   }
+}
+
+/**
+ * Estimates (serverNowMs - localDateNowMs) using round-trip midpoint compensation.
+ */
+export async function measureServerClockOffsetMs(): Promise<number> {
+  const client = requireSupabase();
+  const t0 = Date.now();
+  const { data, error } = await client.rpc('get_server_time');
+  const t1 = Date.now();
+  if (error || !data) return 0;
+  const serverMs = new Date(String(data)).getTime();
+  if (!Number.isFinite(serverMs)) return 0;
+  const midpoint = (t0 + t1) / 2;
+  return Math.round(serverMs - midpoint);
+}
+
+export async function sendWebRtcSignal(
+  invitationToken: string,
+  signalType: WebRtcSignalType,
+  payload: Record<string, unknown>
+): Promise<{ id?: string; error?: string }> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) return { error: 'UNAUTHORIZED' };
+
+  const { data, error } = await client.rpc('send_webrtc_signal', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_signal_type: signalType,
+    p_payload: payload,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (data?.error) {
+    return { error: String(data.error) };
+  }
+
+  return { id: data?.signal?.id as string | undefined };
+}
+
+export async function updateLivePresence(
+  invitationToken: string,
+  isConnected: boolean,
+  cameraReady: boolean
+): Promise<void> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) return;
+
+  await client.rpc('update_live_presence', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_is_connected: isConnected,
+    p_camera_ready: cameraReady,
+  });
+}
+
+export async function scheduleSyncedCapture(
+  invitationToken: string,
+  photoOrder: number,
+  delayMs = 3400,
+  target: 'both' | 'creator' | 'guest' = 'both'
+): Promise<{
+  captureState: SyncedCaptureState;
+  serverNow: string;
+  deduplicated: boolean;
+}> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Missing participant authorization for this session.');
+  }
+
+  const { data, error } = await client.rpc('schedule_synced_capture', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_photo_order: photoOrder,
+    p_delay_ms: delayMs,
+    p_target: target,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (data?.error) {
+    throw new Error(`Unable to schedule capture: ${String(data.error)}`);
+  }
+
+  return {
+    captureState: data.capture_state as SyncedCaptureState,
+    serverNow: String(data.server_now),
+    deduplicated: Boolean(data.deduplicated),
+  };
+}
+
+export async function uploadAndUpsertLivePhoto(
+  sessionId: string,
+  invitationToken: string,
+  role: ParticipantRole,
+  photoOrder: number,
+  blob: Blob,
+  captureId?: string
+): Promise<{ creatorCount: number; guestCount: number; bothReady: boolean }> {
+  const client = requireSupabase();
+  await ensureAnonymousAuth();
+
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Missing participant authorization for this session.');
+  }
+
+  const path = `sessions/${sessionId}/${role}/${photoOrder}-${Date.now()}.jpg`;
+  const { error: uploadError } = await client.storage
+    .from(MEDIA_BUCKET)
+    .upload(path, blob, {
+      contentType: 'image/jpeg',
+      upsert: true,
+    });
+
+  if (uploadError) {
+    throw new Error(`Failed to upload photo ${photoOrder}: ${uploadError.message}`);
+  }
+
+  const { data, error } = await client.rpc('upsert_live_photo', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_photo_order: photoOrder,
+    p_photo_path: path,
+    p_capture_id: captureId ?? null,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (data?.error) {
+    throw new Error(`Photo save error: ${String(data.error)}`);
+  }
+
+  return {
+    creatorCount: Number(data?.creator_count ?? 0),
+    guestCount: Number(data?.guest_count ?? 0),
+    bothReady: Boolean(data?.both_ready),
+  };
+}
+
+export async function finalizeLiveSession(
+  invitationToken: string
+): Promise<void> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) {
+    throw new Error('Missing participant authorization for this session.');
+  }
+
+  const { data, error } = await client.rpc('finalize_live_session', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (data?.error) {
+    if (data.error === 'INCOMPLETE_CAPTURES') {
+      throw new Error(
+        'Both participants must complete all required photos before customizing templates.'
+      );
+    }
+    throw new Error(`Unable to finalize session: ${String(data.error)}`);
+  }
+}
+
+export async function updateSharedCustomization(
+  invitationToken: string,
+  patch: Partial<TemplateCustomization>
+): Promise<void> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) return;
+
+  await client.rpc('update_shared_customization', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_patch: patch,
+  });
 }
