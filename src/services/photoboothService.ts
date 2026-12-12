@@ -393,6 +393,34 @@ export async function sendWebRtcSignal(
   return { id: data?.signal?.id as string | undefined };
 }
 
+export async function getRecentWebRtcSignals(
+  invitationToken: string,
+  sinceSeconds = 30
+): Promise<Array<{
+  id: string;
+  session_id: string;
+  sender_id: string;
+  signal_type: WebRtcSignalType;
+  payload: Record<string, unknown>;
+  created_at: string;
+}>> {
+  const client = requireSupabase();
+  const secret = getParticipantSecret(invitationToken);
+  if (!secret) return [];
+
+  const { data, error } = await client.rpc('get_recent_webrtc_signals', {
+    p_invitation_token: invitationToken,
+    p_participant_secret: secret,
+    p_since_seconds: sinceSeconds,
+  });
+
+  if (error || !data?.ok || !Array.isArray(data.signals)) {
+    return [];
+  }
+
+  return data.signals;
+}
+
 export async function updateLivePresence(
   invitationToken: string,
   isConnected: boolean,

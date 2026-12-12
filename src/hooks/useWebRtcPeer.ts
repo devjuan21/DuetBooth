@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { getWebRtcIceConfig } from '../lib/webrtcConfig';
-import { sendWebRtcSignal } from '../services/photoboothService';
+import {
+  fetchWebRtcIceConfig,
+  getFallbackStunConfig,
+} from '../lib/webrtcConfig';
+import {
+  getRecentWebRtcSignals,
+  sendWebRtcSignal,
+} from '../services/photoboothService';
 import type {
   ParticipantRole,
-  WebRtcSignalRecord,
   WebRtcSignalType,
 } from '../types/photobooth';
 
@@ -16,6 +21,35 @@ export type PeerConnectionPhase =
   | 'reconnecting'
   | 'failed'
   | 'disconnected';
+
+export interface WebRtcDiagnostics {
+  signalingChannelStatus: string;
+  signalingState: RTCSignalingState | 'none';
+  iceGatheringState: RTCIceGatheringState | 'none';
+  iceConnectionState: RTCIceConnectionState | 'none';
+  connectionState: RTCPeerConnectionState | 'none';
+  hasLocalStream: boolean;
+  hasRemoteStream: boolean;
+  remoteTrackCount: number;
+  offersSent: number;
+  offersReceived: number;
+  answersSent: number;
+  answersReceived: number;
+  iceCandidatesSent: number;
+  iceCandidatesReceived: number;
+  iceCandidatesAdded: number;
+  iceCandidatesQueued: number;
+  hasTurnConfigured: boolean;
+  iceProvider: string;
+  lastEvent: string;
+}
+
+interface BroadcastSignalEnvelope {
+  clientSignalId: string;
+  senderId: string;
+  signalType: WebRtcSignalType;
+  payload: Record<string, unknown>;
+}
 
 interface UseWebRtcPeerOptions {
   enabled: boolean;
@@ -33,18 +67,48 @@ export interface UseWebRtcPeerReturn {
   iceState: RTCIceConnectionState;
   hasTurnConfigured: boolean;
   errorMessage: string | null;
+  diagnostics: WebRtcDiagnostics;
   reconnect: () => void;
   disconnect: () => void;
 }
 
+const INITIAL_DIAGNOSTICS: WebRtcDiagnostics = {
+  signalingChannelStatus: 'idle',
+  signalingState: 'none',
+  iceGatheringState: 'none',
+  iceConnectionState: 'none',
+  connectionState: 'none',
+  hasLocalStream: false,
+  hasRemoteStream: false,
+  remoteTrackCount: 0,
+  offersSent: 0,
+  offersReceived: 0,
+  answersSent: 0,
+  answersReceived: 0,
+  iceCandidatesSent: 0,
+  iceCandidatesReceived: 0,
+  iceCandidatesAdded: 0,
+  iceCandidatesQueued: 0,
+  hasTurnConfigured: false,
+  iceProvider: 'stun-only',
+  lastEvent: 'Initializing',
+};
+
+function makeSignalId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
- * Real peer-to-peer WebRTC camera streaming hook using MDN Perfect Negotiation
- * over Supabase Realtime + RLS-protected `photobooth_webrtc_signals`.
+ * Deterministic, glare-free WebRTC peer-to-peer camera streaming hook.
  *
- * - `guest` acts as the polite peer; `creator` acts as the impolite peer.
+ * - Creator is the sole offerer; Guest never sends unprompted offers (only answers + 'ready').
+ * - Dual-transport signaling: instant Supabase Realtime Broadcast + durable DB RPC catch-up.
+ * - Server-side ICE/TURN credential loading via `webrtc-ice-config` Edge Function with STUN fallback.
+ * - Seamless `replaceTrack` on camera enable/disable or front/rear flip.
  * - Independent from photo capture & Supabase Storage synchronization.
- * - Automatically replaces video tracks when switching front/rear camera.
- * - Handles glare, queued ICE candidates, transient ICE restarts, and teardown.
  */
 export function useWebRtcPeer({
   enabled,
@@ -55,222 +119,172 @@ export function useWebRtcPeer({
   peerPresent,
   localStream,
 }: UseWebRtcPeerOptions): UseWebRtcPeerReturn {
-  const { iceServers, hasTurnConfigured } = getWebRtcIceConfig();
-
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [phase, setPhase] = useState<PeerConnectionPhase>('idle');
   const [iceState, setIceState] = useState<RTCIceConnectionState>('new');
+  const [hasTurnConfigured, setHasTurnConfigured] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<WebRtcDiagnostics>(INITIAL_DIAGNOSTICS);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
+    null
+  );
   const videoSenderRef = useRef<RTCRtpSender | null>(null);
-  const makingOfferRef = useRef(false);
-  const ignoreOfferRef = useRef(false);
-  const isSettingRemoteAnswerPendingRef = useRef(false);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const processedSignalIdsRef = useRef<Set<string>>(new Set());
   const localStreamRef = useRef<MediaStream | null>(localStream);
   const iceRestartTimerRef = useRef<number | null>(null);
+  const connectTimeoutRef = useRef<number | null>(null);
+  const lastReconnectAtRef = useRef<number>(0);
+  const offerCountRef = useRef<number>(0);
   const mountedRef = useRef(true);
 
-  const isPolite = callerRole === 'guest';
+  const patchDiag = useCallback((patch: Partial<WebRtcDiagnostics>) => {
+    if (!mountedRef.current) return;
+    setDiagnostics((prev) => ({ ...prev, ...patch }));
+  }, []);
 
+  const bumpDiag = useCallback(
+    (
+      key:
+        | 'offersSent'
+        | 'offersReceived'
+        | 'answersSent'
+        | 'answersReceived'
+        | 'iceCandidatesSent'
+        | 'iceCandidatesReceived'
+        | 'iceCandidatesAdded',
+      lastEvent?: string
+    ) => {
+      if (!mountedRef.current) return;
+      setDiagnostics((prev) => ({
+        ...prev,
+        [key]: prev[key] + 1,
+        ...(lastEvent ? { lastEvent } : {}),
+      }));
+    },
+    []
+  );
+
+  // Sync localStream ref and hot-swap outgoing video track without dropping the call
   useEffect(() => {
     localStreamRef.current = localStream;
-  }, [localStream]);
+    const videoTrack = localStream?.getVideoTracks()[0] ?? null;
+    patchDiag({ hasLocalStream: Boolean(videoTrack) });
+
+    const pc = pcRef.current;
+    if (!pc || pc.signalingState === 'closed') return;
+
+    if (videoSenderRef.current) {
+      void videoSenderRef.current.replaceTrack(videoTrack).catch(() => {
+        // Non-fatal if sender is closing
+      });
+    } else if (videoTrack && localStream) {
+      try {
+        videoSenderRef.current = pc.addTrack(videoTrack, localStream);
+      } catch {
+        // Ignore duplicate track
+      }
+    }
+  }, [localStream, patchDiag]);
 
   const emitSignal = useCallback(
-    async (type: WebRtcSignalType, payload: Record<string, unknown>) => {
-      if (!invitationToken) return;
-      try {
-        await sendWebRtcSignal(invitationToken, type, payload);
-      } catch (err) {
-        if (mountedRef.current) {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'Signaling error occurred.'
-          );
+    async (
+      signalType: WebRtcSignalType,
+      payload: Record<string, unknown>,
+      persistToDb = true
+    ) => {
+      if (!invitationToken || !callerId) return;
+      const clientSignalId = makeSignalId();
+      const envelope: BroadcastSignalEnvelope = {
+        clientSignalId,
+        senderId: callerId,
+        signalType,
+        payload,
+      };
+
+      // 1. Fast path: Supabase Realtime Broadcast (<50ms)
+      if (channelRef.current) {
+        void channelRef.current.send({
+          type: 'broadcast',
+          event: 'webrtc_signal',
+          payload: envelope,
+        });
+      }
+
+      // 2. Durable path: RLS-protected Postgres RPC for late-joiner/reconnect catch-up
+      if (persistToDb) {
+        try {
+          await sendWebRtcSignal(invitationToken, signalType, {
+            ...payload,
+            clientSignalId,
+          });
+        } catch (err) {
+          if (mountedRef.current) {
+            patchDiag({
+              lastEvent: `Signal persist error (${signalType}): ${
+                err instanceof Error ? err.message : 'unknown'
+              }`,
+            });
+          }
         }
       }
     },
-    [invitationToken]
+    [callerId, invitationToken, patchDiag]
   );
 
-  const cleanupPeerConnection = useCallback((sendBye = false) => {
+  const clearTimers = useCallback(() => {
     if (iceRestartTimerRef.current !== null) {
       window.clearTimeout(iceRestartTimerRef.current);
       iceRestartTimerRef.current = null;
     }
-
-    if (sendBye && pcRef.current) {
-      void emitSignal('bye', { ts: Date.now() });
-    }
-
-    if (pcRef.current) {
-      pcRef.current.onnegotiationneeded = null;
-      pcRef.current.onicecandidate = null;
-      pcRef.current.ontrack = null;
-      pcRef.current.oniceconnectionstatechange = null;
-      pcRef.current.onconnectionstatechange = null;
-      try {
-        pcRef.current.close();
-      } catch {
-        // Ignore already-closed peer connection
-      }
-      pcRef.current = null;
-    }
-
-    videoSenderRef.current = null;
-    makingOfferRef.current = false;
-    ignoreOfferRef.current = false;
-    isSettingRemoteAnswerPendingRef.current = false;
-    pendingCandidatesRef.current = [];
-
-    if (mountedRef.current) {
-      setRemoteStream(null);
-      setIceState('closed');
-    }
-  }, [emitSignal]);
-
-  const attachLocalTracks = useCallback((pc: RTCPeerConnection, stream: MediaStream | null) => {
-    const videoTrack = stream?.getVideoTracks()[0] ?? null;
-
-    if (videoSenderRef.current) {
-      void videoSenderRef.current.replaceTrack(videoTrack).catch(() => {
-        // If replaceTrack fails on an old sender, re-add on next negotiation
-      });
-      return;
-    }
-
-    if (videoTrack && stream) {
-      try {
-        videoSenderRef.current = pc.addTrack(videoTrack, stream);
-      } catch {
-        // Ignore duplicate track errors
-      }
+    if (connectTimeoutRef.current !== null) {
+      window.clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
     }
   }, []);
 
-  // Seamlessly hot-swap local video track when user activates camera or flips front/rear
-  useEffect(() => {
-    const pc = pcRef.current;
-    if (!pc || pc.signalingState === 'closed') return;
-    attachLocalTracks(pc, localStream);
-  }, [localStream, attachLocalTracks]);
+  const cleanupPeerConnection = useCallback(
+    (sendBye = false) => {
+      clearTimers();
 
-  const flushPendingCandidates = useCallback(async (pc: RTCPeerConnection) => {
-    const queued = pendingCandidatesRef.current.splice(0);
-    for (const candidate of queued) {
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate));
-      } catch {
-        // Ignore stale ICE candidates from superseded offers
+      if (sendBye && pcRef.current) {
+        void emitSignal('bye', { ts: Date.now() }, false);
       }
-    }
-  }, []);
 
-  const handleIncomingSignal = useCallback(
-    async (record: WebRtcSignalRecord) => {
-      if (!record || !record.id) return;
-      if (callerId && record.sender_id === callerId) return;
-      if (processedSignalIdsRef.current.has(record.id)) return;
-      processedSignalIdsRef.current.add(record.id);
-
-      const pc = pcRef.current;
-      if (!pc || pc.signalingState === 'closed') return;
-
-      try {
-        if (record.signal_type === 'bye') {
-          if (mountedRef.current) {
-            setRemoteStream(null);
-            setPhase('disconnected');
-          }
-          return;
+      if (pcRef.current) {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.ontrack = null;
+        pcRef.current.oniceconnectionstatechange = null;
+        pcRef.current.onicegatheringstatechange = null;
+        pcRef.current.onsignalingstatechange = null;
+        pcRef.current.onconnectionstatechange = null;
+        try {
+          pcRef.current.close();
+        } catch {
+          // Already closed
         }
+        pcRef.current = null;
+      }
 
-        if (record.signal_type === 'renegotiate') {
-          if (!isPolite && pc.signalingState === 'stable') {
-            makingOfferRef.current = true;
-            try {
-              const offer = await pc.createOffer({ iceRestart: true });
-              await pc.setLocalDescription(offer);
-              if (pc.localDescription) {
-                await emitSignal('offer', {
-                  type: pc.localDescription.type,
-                  sdp: pc.localDescription.sdp,
-                });
-              }
-            } finally {
-              makingOfferRef.current = false;
-            }
-          }
-          return;
-        }
+      videoSenderRef.current = null;
+      pendingCandidatesRef.current = [];
+      offerCountRef.current = 0;
 
-        if (record.signal_type === 'offer' || record.signal_type === 'answer') {
-          const description: RTCSessionDescriptionInit = {
-            type: record.signal_type,
-            sdp: String(record.payload.sdp ?? ''),
-          };
-
-          const readyForOffer =
-            !makingOfferRef.current &&
-            (pc.signalingState === 'stable' || isSettingRemoteAnswerPendingRef.current);
-          const offerCollision = description.type === 'offer' && !readyForOffer;
-
-          ignoreOfferRef.current = !isPolite && offerCollision;
-          if (ignoreOfferRef.current) {
-            return;
-          }
-
-          isSettingRemoteAnswerPendingRef.current = description.type === 'answer';
-          await pc.setRemoteDescription(description);
-          isSettingRemoteAnswerPendingRef.current = false;
-
-          await flushPendingCandidates(pc);
-
-          if (description.type === 'offer') {
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            if (pc.localDescription) {
-              await emitSignal('answer', {
-                type: pc.localDescription.type,
-                sdp: pc.localDescription.sdp,
-              });
-            }
-          }
-          return;
-        }
-
-        if (record.signal_type === 'ice-candidate') {
-          const candidate = record.payload.candidate as RTCIceCandidateInit | undefined;
-          if (!candidate) return;
-          if (pc.remoteDescription && pc.remoteDescription.type) {
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(candidate));
-            } catch {
-              if (!ignoreOfferRef.current) {
-                // Ignore harmless stale candidate
-              }
-            }
-          } else {
-            pendingCandidatesRef.current.push(candidate);
-          }
-        }
-      } catch (err) {
-        if (mountedRef.current) {
-          setErrorMessage(
-            err instanceof Error ? err.message : 'WebRTC negotiation error.'
-          );
-        }
+      if (mountedRef.current) {
+        setRemoteStream(null);
+        setIceState('closed');
       }
     },
-    [callerId, emitSignal, flushPendingCandidates, isPolite]
+    [clearTimers, emitSignal]
   );
 
-  // Main PeerConnection + Supabase Realtime signaling lifecycle
+  // Main WebRTC + Supabase Signaling Lifecycle
   useEffect(() => {
     mountedRef.current = true;
+    let cancelled = false;
 
     if (!enabled || !sessionId || !invitationToken || !callerId || !callerRole) {
       cleanupPeerConnection(false);
@@ -282,6 +296,11 @@ export function useWebRtcPeer({
       cleanupPeerConnection(false);
       setPhase('waiting-for-peer');
       setErrorMessage(null);
+      patchDiag({
+        ...INITIAL_DIAGNOSTICS,
+        hasLocalStream: Boolean(localStreamRef.current?.getVideoTracks().length),
+        lastEvent: 'Waiting for friend to join session',
+      });
       return;
     }
 
@@ -294,171 +313,357 @@ export function useWebRtcPeer({
     setErrorMessage(null);
     setPhase('connecting');
     processedSignalIdsRef.current.clear();
-
-    const pc = new RTCPeerConnection({
-      iceServers,
-      iceCandidatePoolSize: 4,
+    pendingCandidatesRef.current = [];
+    offerCountRef.current = 0;
+    setDiagnostics({
+      ...INITIAL_DIAGNOSTICS,
+      hasLocalStream: Boolean(localStreamRef.current?.getVideoTracks().length),
+      lastEvent: 'Loading ICE servers…',
     });
-    pcRef.current = pc;
-    setIceState(pc.iceConnectionState);
 
-    // Ensure bidirectional video transceiver so peer receives video even if one camera is temporarily off
-    if (localStreamRef.current?.getVideoTracks().length) {
-      attachLocalTracks(pc, localStreamRef.current);
-    } else {
-      const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
-      videoSenderRef.current = transceiver.sender;
-    }
+    const isCreator = callerRole === 'creator';
 
-    pc.ontrack = (event) => {
-      if (!mountedRef.current) return;
-      const incomingStream =
-        event.streams && event.streams[0]
-          ? event.streams[0]
-          : new MediaStream([event.track]);
-      setRemoteStream(incomingStream);
-      setPhase('connected');
-      setErrorMessage(null);
-    };
+    const startPeerSession = async () => {
+      const iceConfig = await fetchWebRtcIceConfig(invitationToken).catch(() =>
+        getFallbackStunConfig()
+      );
+      if (cancelled || !mountedRef.current) return;
 
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
+      setHasTurnConfigured(iceConfig.hasTurnConfigured);
+      patchDiag({
+        hasTurnConfigured: iceConfig.hasTurnConfigured,
+        iceProvider: iceConfig.provider,
+        lastEvent: `RTCPeerConnection created (${iceConfig.provider})`,
+      });
+
+      const pc = new RTCPeerConnection({
+        iceServers: iceConfig.iceServers,
+        iceCandidatePoolSize: 4,
+      });
+      pcRef.current = pc;
+      setIceState(pc.iceConnectionState);
+
+      patchDiag({
+        signalingState: pc.signalingState,
+        iceGatheringState: pc.iceGatheringState,
+        iceConnectionState: pc.iceConnectionState,
+        connectionState: pc.connectionState,
+      });
+
+      // Attach local video track or create a bidirectional video transceiver
+      const currentStream = localStreamRef.current;
+      const localVideoTrack = currentStream?.getVideoTracks()[0] ?? null;
+      if (localVideoTrack && currentStream) {
+        videoSenderRef.current = pc.addTrack(localVideoTrack, currentStream);
+      } else {
+        const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+        videoSenderRef.current = transceiver.sender;
+      }
+
+      const flushPendingCandidates = async () => {
+        const queued = pendingCandidatesRef.current.splice(0);
+        patchDiag({ iceCandidatesQueued: 0 });
+        for (const cand of queued) {
+          if (pc.signalingState === 'closed') break;
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+            bumpDiag('iceCandidatesAdded');
+          } catch {
+            // Ignore stale candidate from superseded offer
+          }
+        }
+      };
+
+      const sendCreatorOffer = async (iceRestart = false) => {
+        if (!isCreator || cancelled || pc.signalingState === 'closed') return;
+        try {
+          if (pc.signalingState !== 'stable') {
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
+          const offer = await pc.createOffer({
+            offerToReceiveVideo: true,
+            offerToReceiveAudio: false,
+            iceRestart: iceRestart || offerCountRef.current > 0,
+          });
+          if (cancelled || pcRef.current !== pc) return;
+          await pc.setLocalDescription(offer);
+          offerCountRef.current += 1;
+          bumpDiag('offersSent', `Offer #${offerCountRef.current} sent`);
+          if (pc.localDescription) {
+            await emitSignal('offer', {
+              type: pc.localDescription.type,
+              sdp: pc.localDescription.sdp,
+            });
+          }
+        } catch (err) {
+          patchDiag({
+            lastEvent: `Offer error: ${err instanceof Error ? err.message : 'unknown'}`,
+          });
+        }
+      };
+
+      const processSignal = async (
+        signalId: string,
+        senderId: string,
+        signalType: WebRtcSignalType,
+        payload: Record<string, unknown>
+      ) => {
+        if (cancelled || !mountedRef.current) return;
+        if (senderId === callerId) return;
+        if (processedSignalIdsRef.current.has(signalId)) return;
+        processedSignalIdsRef.current.add(signalId);
+
+        if (pc.signalingState === 'closed') return;
+
+        try {
+          if (signalType === 'ready' || signalType === 'renegotiate') {
+            patchDiag({ lastEvent: `Peer sent ${signalType}` });
+            if (isCreator) {
+              await sendCreatorOffer(signalType === 'renegotiate');
+            }
+            return;
+          }
+
+          if (signalType === 'bye') {
+            patchDiag({ lastEvent: 'Peer disconnected video' });
+            setRemoteStream(null);
+            setPhase('disconnected');
+            return;
+          }
+
+          if (signalType === 'offer') {
+            bumpDiag('offersReceived', 'Offer received');
+            // Only guest accepts offers; creator is sole offerer
+            if (isCreator) return;
+
+            const sdp = String(payload.sdp ?? '');
+            if (!sdp) return;
+
+            if (pc.signalingState !== 'stable') {
+              await pc.setLocalDescription({ type: 'rollback' });
+            }
+            await pc.setRemoteDescription({ type: 'offer', sdp });
+            await flushPendingCandidates();
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            bumpDiag('answersSent', 'Answer sent');
+            if (pc.localDescription) {
+              await emitSignal('answer', {
+                type: pc.localDescription.type,
+                sdp: pc.localDescription.sdp,
+              });
+            }
+            return;
+          }
+
+          if (signalType === 'answer') {
+            bumpDiag('answersReceived', 'Answer received');
+            if (!isCreator) return;
+            if (pc.signalingState !== 'have-local-offer') {
+              return;
+            }
+            const sdp = String(payload.sdp ?? '');
+            if (!sdp) return;
+            await pc.setRemoteDescription({ type: 'answer', sdp });
+            await flushPendingCandidates();
+            patchDiag({ lastEvent: 'Remote answer applied — checking ICE' });
+            return;
+          }
+
+          if (signalType === 'ice-candidate') {
+            const candidate = payload.candidate as RTCIceCandidateInit | undefined;
+            if (!candidate || !candidate.candidate) return;
+            bumpDiag('iceCandidatesReceived');
+            if (pc.remoteDescription && pc.remoteDescription.type) {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                bumpDiag('iceCandidatesAdded');
+              } catch {
+                // Ignore stale candidate
+              }
+            } else {
+              pendingCandidatesRef.current.push(candidate);
+              patchDiag({ iceCandidatesQueued: pendingCandidatesRef.current.length });
+            }
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Signaling error';
+          patchDiag({ lastEvent: `Signal error (${signalType}): ${msg}` });
+        }
+      };
+
+      // PeerConnection event handlers
+      pc.ontrack = (event) => {
+        if (cancelled || !mountedRef.current) return;
+        const tracks =
+          event.streams && event.streams[0]
+            ? event.streams[0].getVideoTracks()
+            : [event.track];
+        const freshStream = new MediaStream(tracks.length > 0 ? tracks : [event.track]);
+        setRemoteStream(freshStream);
+        setPhase('connected');
+        setErrorMessage(null);
+        clearTimers();
+        patchDiag({
+          hasRemoteStream: true,
+          remoteTrackCount: freshStream.getTracks().length,
+          lastEvent: 'Remote video track received',
+        });
+      };
+
+      pc.onicecandidate = (event) => {
+        if (cancelled || !event.candidate) return;
+        bumpDiag('iceCandidatesSent');
         void emitSignal('ice-candidate', {
           candidate: event.candidate.toJSON(),
         });
-      }
-    };
+      };
 
-    pc.onnegotiationneeded = async () => {
-      if (pc.signalingState === 'closed') return;
-      try {
-        makingOfferRef.current = true;
-        const offer = await pc.createOffer();
-        if (pc.signalingState !== 'stable') return;
-        await pc.setLocalDescription(offer);
-        if (pc.localDescription) {
-          await emitSignal('offer', {
-            type: pc.localDescription.type,
-            sdp: pc.localDescription.sdp,
-          });
-        }
-      } catch {
-        // Handled by Perfect Negotiation retry
-      } finally {
-        makingOfferRef.current = false;
-      }
-    };
+      pc.onsignalingstatechange = () => {
+        patchDiag({ signalingState: pc.signalingState });
+      };
 
-    pc.oniceconnectionstatechange = () => {
-      if (!mountedRef.current) return;
-      const state = pc.iceConnectionState;
-      setIceState(state);
+      pc.onicegatheringstatechange = () => {
+        patchDiag({ iceGatheringState: pc.iceGatheringState });
+      };
 
-      if (state === 'connected' || state === 'completed') {
-        if (iceRestartTimerRef.current !== null) {
-          window.clearTimeout(iceRestartTimerRef.current);
-          iceRestartTimerRef.current = null;
-        }
-        setPhase('connected');
-        setErrorMessage(null);
-      } else if (state === 'checking') {
-        setPhase('connecting');
-      } else if (state === 'disconnected') {
-        setPhase('reconnecting');
-        // Attempt graceful ICE restart if still disconnected after 2.5s
-        if (iceRestartTimerRef.current === null) {
-          iceRestartTimerRef.current = window.setTimeout(() => {
-            iceRestartTimerRef.current = null;
-            if (pcRef.current === pc && pc.iceConnectionState === 'disconnected') {
-              try {
-                pc.restartIce();
-                void emitSignal('renegotiate', { ts: Date.now() });
-              } catch {
-                // Ignore
-              }
-            }
-          }, 2500);
-        }
-      } else if (state === 'failed') {
-        setPhase('failed');
-        setErrorMessage(
-          hasTurnConfigured
-            ? 'Peer video connection failed. Click Reconnect to try again.'
-            : 'Direct peer-to-peer connection failed across these networks. Configure a TURN server in .env or click Reconnect.'
-        );
-      } else if (state === 'closed') {
-        setPhase('disconnected');
-      }
-    };
+      pc.oniceconnectionstatechange = () => {
+        if (cancelled || !mountedRef.current) return;
+        const state = pc.iceConnectionState;
+        setIceState(state);
+        patchDiag({
+          iceConnectionState: state,
+          lastEvent: `ICE state → ${state}`,
+        });
 
-    pc.onconnectionstatechange = () => {
-      if (!mountedRef.current) return;
-      if (pc.connectionState === 'connected') {
-        setPhase('connected');
-      } else if (pc.connectionState === 'failed') {
-        setPhase('failed');
-      }
-    };
-
-    // Subscribe to Realtime INSERTs on photobooth_webrtc_signals for this session
-    const signalChannel = supabase
-      ? supabase
-          .channel(`webrtc-signals:${sessionId}:${reconnectNonce}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'photobooth_webrtc_signals',
-              filter: `session_id=eq.${sessionId}`,
-            },
-            (payload) => {
-              const row = payload.new as WebRtcSignalRecord;
-              void handleIncomingSignal(row);
-            }
-          )
-          .subscribe(async (status) => {
-            if (status !== 'SUBSCRIBED') return;
-
-            // Fetch any recent signals from the last 15 seconds so late-joining peer catches the offer
-            const sinceIso = new Date(Date.now() - 15_000).toISOString();
-            const { data: recentSignals } = await supabase!
-              .from('photobooth_webrtc_signals')
-              .select('*')
-              .eq('session_id', sessionId)
-              .gte('created_at', sinceIso)
-              .order('created_at', { ascending: true });
-
-            if (recentSignals && recentSignals.length > 0) {
-              for (const sig of recentSignals as WebRtcSignalRecord[]) {
-                await handleIncomingSignal(sig);
-              }
-            }
-
-            // If we are the creator (impolite peer) and no offer was sent yet, kick off negotiation
-            if (!isPolite && pc.signalingState === 'stable' && !pc.remoteDescription) {
-              try {
-                makingOfferRef.current = true;
-                const offer = await pc.createOffer();
-                await pc.setLocalDescription(offer);
-                if (pc.localDescription) {
-                  await emitSignal('offer', {
-                    type: pc.localDescription.type,
-                    sdp: pc.localDescription.sdp,
-                  });
+        if (state === 'connected' || state === 'completed') {
+          clearTimers();
+          setPhase('connected');
+          setErrorMessage(null);
+        } else if (state === 'checking') {
+          setPhase('connecting');
+        } else if (state === 'disconnected') {
+          setPhase('reconnecting');
+          if (iceRestartTimerRef.current === null) {
+            iceRestartTimerRef.current = window.setTimeout(() => {
+              iceRestartTimerRef.current = null;
+              if (pcRef.current === pc && pc.iceConnectionState === 'disconnected') {
+                if (isCreator) {
+                  void sendCreatorOffer(true);
+                } else {
+                  void emitSignal('renegotiate', { ts: Date.now() });
                 }
-              } catch {
-                // Ignore
-              } finally {
-                makingOfferRef.current = false;
               }
-            }
-          })
-      : null;
+            }, 2500);
+          }
+        } else if (state === 'failed') {
+          clearTimers();
+          setPhase('failed');
+          setErrorMessage(
+            iceConfig.hasTurnConfigured
+              ? 'Peer video connection failed across these networks. Click Reconnect Video to retry.'
+              : 'Direct P2P connection failed (likely strict Wi-Fi/cellular NAT). Configure a server-side TURN relay or click Reconnect Video.'
+          );
+        } else if (state === 'closed') {
+          setPhase('disconnected');
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (cancelled || !mountedRef.current) return;
+        patchDiag({ connectionState: pc.connectionState });
+        if (pc.connectionState === 'connected') {
+          clearTimers();
+          setPhase('connected');
+          setErrorMessage(null);
+        } else if (pc.connectionState === 'failed') {
+          clearTimers();
+          setPhase('failed');
+          setErrorMessage(
+            iceConfig.hasTurnConfigured
+              ? 'Video connection failed. Click Reconnect Video to retry.'
+              : 'Direct P2P connection failed across networks. Configure server-side TURN or click Reconnect Video.'
+          );
+        }
+      };
+
+      // Connection timeout guard so UI never hangs indefinitely on "Connecting Video..."
+      connectTimeoutRef.current = window.setTimeout(() => {
+        if (
+          !cancelled &&
+          mountedRef.current &&
+          pcRef.current === pc &&
+          pc.iceConnectionState !== 'connected' &&
+          pc.iceConnectionState !== 'completed'
+        ) {
+          setPhase('failed');
+          setErrorMessage(
+            iceConfig.hasTurnConfigured
+              ? 'Timed out connecting peer video. Click Reconnect Video to try again.'
+              : 'Timed out establishing direct P2P video. Different networks (Wi-Fi ↔ mobile data) often require a TURN relay server.'
+          );
+          patchDiag({ lastEvent: 'Connection timed out (18s)' });
+        }
+      }, 18_000);
+
+      // Subscribe to dedicated Supabase Realtime Broadcast channel for instant signaling
+      if (!supabase) return;
+      const channelName = `webrtc-live:${sessionId}`;
+      const channel = supabase
+        .channel(channelName, {
+          config: { broadcast: { self: false } },
+        })
+        .on('broadcast', { event: 'webrtc_signal' }, ({ payload }) => {
+          const env = payload as BroadcastSignalEnvelope | undefined;
+          if (!env || !env.clientSignalId || !env.senderId) return;
+          void processSignal(
+            env.clientSignalId,
+            env.senderId,
+            env.signalType,
+            env.payload ?? {}
+          );
+        })
+        .subscribe(async (status) => {
+          if (cancelled || !mountedRef.current) return;
+          patchDiag({ signalingChannelStatus: status });
+
+          if (status !== 'SUBSCRIBED') return;
+
+          // Catch up any signals sent in the last 30s before this peer subscribed
+          const recent = await getRecentWebRtcSignals(invitationToken, 30);
+          if (cancelled || !mountedRef.current) return;
+
+          let caughtOffer = false;
+          for (const sig of recent) {
+            const dedupId =
+              typeof sig.payload?.clientSignalId === 'string'
+                ? sig.payload.clientSignalId
+                : sig.id;
+            if (sig.signal_type === 'offer') caughtOffer = true;
+            await processSignal(dedupId, sig.sender_id, sig.signal_type, sig.payload ?? {});
+          }
+
+          if (isCreator) {
+            // Creator sends fresh offer once subscribed
+            await sendCreatorOffer(reconnectNonce > 0);
+          } else if (!caughtOffer || reconnectNonce > 0) {
+            // Guest notifies creator it is ready to receive a fresh offer
+            patchDiag({ lastEvent: 'Signaling ready — requesting offer from host' });
+            await emitSignal('ready', { ts: Date.now(), reconnect: reconnectNonce > 0 });
+          }
+        });
+
+      channelRef.current = channel;
+    };
+
+    void startPeerSession();
 
     return () => {
-      if (signalChannel && supabase) {
-        void supabase.removeChannel(signalChannel);
+      cancelled = true;
+      if (channelRef.current && supabase) {
+        void supabase.removeChannel(channelRef.current);
+        channelRef.current = null;
       }
       cleanupPeerConnection(true);
     };
@@ -473,10 +678,18 @@ export function useWebRtcPeer({
   }, []);
 
   const reconnect = useCallback(() => {
+    const now = Date.now();
+    // Prevent rapid overlapping reconnect clicks
+    if (now - lastReconnectAtRef.current < 800) return;
+    lastReconnectAtRef.current = now;
     setReconnectNonce((n) => n + 1);
   }, []);
 
   const disconnect = useCallback(() => {
+    if (channelRef.current && supabase) {
+      void supabase.removeChannel(channelRef.current);
+      channelRef.current = null;
+    }
     cleanupPeerConnection(true);
     setPhase('disconnected');
   }, [cleanupPeerConnection]);
@@ -487,6 +700,7 @@ export function useWebRtcPeer({
     iceState,
     hasTurnConfigured,
     errorMessage,
+    diagnostics,
     reconnect,
     disconnect,
   };

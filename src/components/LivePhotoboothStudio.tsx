@@ -129,8 +129,11 @@ export function LivePhotoboothStudio({
   const [localPreviews, setLocalPreviews] = useState<Record<number, string>>({});
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [remotePlayBlocked, setRemotePlayBlocked] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const processedCaptureIdsRef = useRef<Set<string>>(new Set());
   const clockOffsetRef = useRef(serverClockOffsetMs);
 
@@ -175,6 +178,7 @@ export function LivePhotoboothStudio({
     phase: webrtcPhase,
     hasTurnConfigured,
     errorMessage: webrtcError,
+    diagnostics,
     reconnect: reconnectWebRtc,
     disconnect: disconnectWebRtc,
   } = useWebRtcPeer({
@@ -187,22 +191,42 @@ export function LivePhotoboothStudio({
     localStream: cameraMuted ? null : activeStream,
   });
 
-  // Bind remote WebRTC MediaStream to remote <video> element
-  useEffect(() => {
-    const video = remoteVideoRef.current;
-    if (!video) return;
-    if (remoteStream) {
-      if (video.srcObject !== remoteStream) {
-        video.srcObject = remoteStream;
+  const attachRemoteStream = useCallback(
+    (video: HTMLVideoElement | null, stream: MediaStream | null) => {
+      if (!video) return;
+      if (stream) {
+        if (video.srcObject !== stream) {
+          video.srcObject = stream;
+        }
+        setRemotePlayBlocked(false);
+        void video.play().catch(() => {
+          setRemotePlayBlocked(true);
+        });
+      } else {
+        video.pause();
+        video.srcObject = null;
+        setRemotePlayBlocked(false);
       }
-      void video.play().catch(() => {
-        // Autoplay with muted attribute succeeds in modern browsers
-      });
-    } else {
-      video.pause();
-      video.srcObject = null;
-    }
-  }, [remoteStream]);
+    },
+    []
+  );
+
+  // Callback ref guarantees stream binds immediately when remote <video> mounts
+  const setRemoteVideoRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      remoteVideoElRef.current = node;
+      if (node && remoteStreamRef.current) {
+        attachRemoteStream(node, remoteStreamRef.current);
+      }
+    },
+    [attachRemoteStream]
+  );
+
+  // Bind remote WebRTC MediaStream whenever remoteStream updates
+  useEffect(() => {
+    remoteStreamRef.current = remoteStream;
+    attachRemoteStream(remoteVideoElRef.current, remoteStream);
+  }, [remoteStream, attachRemoteStream]);
 
   // Generate QR code for creator invite panel while waiting for friend
   const invitationUrl = `${window.location.origin}/join/${session.invitation_token}`;
@@ -777,19 +801,38 @@ export function LivePhotoboothStudio({
             <>
               <div className="relative aspect-[4/3] w-full overflow-hidden bg-zinc-950">
                 <video
-                  ref={remoteVideoRef}
+                  ref={setRemoteVideoRef}
                   autoPlay
                   playsInline
                   muted
-                  className={`h-full w-full -scale-x-100 object-cover ${
-                    remoteStream && webrtcPhase === 'connected'
+                  className={`h-full w-full -scale-x-100 object-cover transition-opacity duration-200 ${
+                    remoteStream &&
+                    remoteStream.getVideoTracks().length > 0 &&
+                    webrtcPhase !== 'failed' &&
+                    webrtcPhase !== 'disconnected'
                       ? 'opacity-100'
                       : 'opacity-20'
                   }`}
                 />
 
-                {(!remoteStream || webrtcPhase !== 'connected') && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-zinc-950/75 p-5 text-center text-white">
+                {remotePlayBlocked && remoteStream && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+                    <button
+                      type="button"
+                      onClick={() => attachRemoteStream(remoteVideoElRef.current, remoteStream)}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-5 text-xs font-medium text-zinc-950"
+                    >
+                      <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Tap to Play Peer Video</span>
+                    </button>
+                  </div>
+                )}
+
+                {(!remoteStream ||
+                  remoteStream.getVideoTracks().length === 0 ||
+                  webrtcPhase === 'failed' ||
+                  webrtcPhase === 'disconnected') && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-zinc-950/80 p-5 text-center text-white">
                     {webrtcPhase === 'failed' || webrtcPhase === 'disconnected' ? (
                       <WifiOff className="h-7 w-7 text-amber-400" aria-hidden="true" />
                     ) : (
@@ -1022,6 +1065,70 @@ export function LivePhotoboothStudio({
           })}
         </div>
       </section>
+
+      {/* Collapsible WebRTC Connection Diagnostics */}
+      <div className="border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] px-4 py-2.5">
+        <button
+          type="button"
+          onClick={() => setShowDiagnostics((prev) => !prev)}
+          aria-expanded={showDiagnostics}
+          className="flex w-full items-center justify-between text-left font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+        >
+          <span>Connection Diagnostics ({diagnostics.iceProvider})</span>
+          <span>{showDiagnostics ? 'Hide' : 'Show'}</span>
+        </button>
+
+        {showDiagnostics && (
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--color-hairline)] pt-3 font-mono text-[11px] sm:grid-cols-4">
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Role</dt>
+              <dd className="text-[var(--color-ink)]">{callerRole}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Channel</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.signalingChannelStatus}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Signaling</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.signalingState}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">ICE Gathering</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.iceGatheringState}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">ICE State</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.iceConnectionState}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Peer State</dt>
+              <dd className="text-[var(--color-ink)]">{diagnostics.connectionState}</dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Offers / Answers</dt>
+              <dd className="text-[var(--color-ink)]">
+                O:{diagnostics.offersSent}↑/{diagnostics.offersReceived}↓ · A:{diagnostics.answersSent}↑/{diagnostics.answersReceived}↓
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">ICE Candidates</dt>
+              <dd className="text-[var(--color-ink)]">
+                {diagnostics.iceCandidatesSent}↑ / {diagnostics.iceCandidatesReceived}↓ ({diagnostics.iceCandidatesAdded} ok, {diagnostics.iceCandidatesQueued} q)
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--color-ink-muted)]">Streams</dt>
+              <dd className="text-[var(--color-ink)]">
+                Local:{diagnostics.hasLocalStream ? 'yes' : 'no'} · Remote:{diagnostics.hasRemoteStream ? `${diagnostics.remoteTrackCount}tk` : 'no'}
+              </dd>
+            </div>
+            <div className="col-span-2 sm:col-span-3">
+              <dt className="text-[var(--color-ink-muted)]">Last Event</dt>
+              <dd className="truncate text-[var(--color-ink)]">{diagnostics.lastEvent}</dd>
+            </div>
+          </dl>
+        )}
+      </div>
     </div>
   );
 }

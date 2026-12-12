@@ -1,13 +1,13 @@
+import { supabase } from './supabase';
+import { getParticipantSecret } from './sessionStorage';
+
 /**
  * WebRTC ICE (STUN / TURN) configuration loader.
  *
- * Reads ICE server settings exclusively from environment variables — never
- * hardcodes private TURN credentials in source code.
- *
- * Supported env vars (see .env.example):
- * - VITE_WEBRTC_ICE_SERVERS: JSON-encoded RTCIceServer[]
- * - VITE_STUN_URLS: comma-separated STUN URLs (defaults to public Google STUN)
- * - VITE_TURN_URL, VITE_TURN_USERNAME, VITE_TURN_CREDENTIAL: TURN relay config
+ * Security: Permanent TURN credentials are NEVER exposed in frontend env vars.
+ * Temporary TURN credentials are fetched server-side from the `webrtc-ice-config`
+ * Supabase Edge Function (authorized per session participant), falling back cleanly
+ * to public STUN servers when no server-side TURN provider is configured.
  */
 
 const DEFAULT_STUN_URLS = [
@@ -18,25 +18,10 @@ const DEFAULT_STUN_URLS = [
 export interface WebRtcIceConfigResult {
   iceServers: RTCIceServer[];
   hasTurnConfigured: boolean;
+  provider: string;
 }
 
-export function getWebRtcIceConfig(): WebRtcIceConfigResult {
-  const rawJson = import.meta.env.VITE_WEBRTC_ICE_SERVERS as string | undefined;
-  if (rawJson && rawJson.trim()) {
-    try {
-      const parsed = JSON.parse(rawJson) as RTCIceServer[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const hasTurn = parsed.some((srv) => {
-          const urls = Array.isArray(srv.urls) ? srv.urls : [srv.urls];
-          return urls.some((u) => /^turns?:/i.test(String(u)));
-        });
-        return { iceServers: parsed, hasTurnConfigured: hasTurn };
-      }
-    } catch {
-      // Fall through to individual STUN/TURN env vars if JSON is malformed
-    }
-  }
-
+export function getFallbackStunConfig(): WebRtcIceConfigResult {
   const stunEnv = import.meta.env.VITE_STUN_URLS as string | undefined;
   const stunUrls =
     stunEnv && stunEnv.trim()
@@ -46,30 +31,37 @@ export function getWebRtcIceConfig(): WebRtcIceConfigResult {
           .filter(Boolean)
       : DEFAULT_STUN_URLS;
 
-  const iceServers: RTCIceServer[] = [{ urls: stunUrls }];
+  return {
+    iceServers: [{ urls: stunUrls }],
+    hasTurnConfigured: false,
+    provider: 'stun-only',
+  };
+}
 
-  const turnUrl = (import.meta.env.VITE_TURN_URL as string | undefined)?.trim();
-  const turnUsername = (
-    import.meta.env.VITE_TURN_USERNAME as string | undefined
-  )?.trim();
-  const turnCredential = (
-    import.meta.env.VITE_TURN_CREDENTIAL as string | undefined
-  )?.trim();
+export async function fetchWebRtcIceConfig(
+  invitationToken: string | undefined
+): Promise<WebRtcIceConfigResult> {
+  const fallback = getFallbackStunConfig();
+  if (!supabase || !invitationToken) return fallback;
 
-  let hasTurnConfigured = false;
-  if (turnUrl) {
-    const turnUrls = turnUrl
-      .split(',')
-      .map((u) => u.trim())
-      .filter(Boolean);
-    if (turnUrls.length > 0) {
-      const turnServer: RTCIceServer = { urls: turnUrls };
-      if (turnUsername) turnServer.username = turnUsername;
-      if (turnCredential) turnServer.credential = turnCredential;
-      iceServers.push(turnServer);
-      hasTurnConfigured = true;
+  const participantSecret = getParticipantSecret(invitationToken);
+  if (!participantSecret) return fallback;
+
+  try {
+    const { data, error } = await supabase.functions.invoke('webrtc-ice-config', {
+      body: { invitationToken, participantSecret },
+    });
+
+    if (error || !data || !Array.isArray(data.iceServers) || data.iceServers.length === 0) {
+      return fallback;
     }
-  }
 
-  return { iceServers, hasTurnConfigured };
+    return {
+      iceServers: data.iceServers as RTCIceServer[],
+      hasTurnConfigured: Boolean(data.hasTurnConfigured),
+      provider: String(data.provider ?? (data.hasTurnConfigured ? 'server-turn' : 'stun-only')),
+    };
+  } catch {
+    return fallback;
+  }
 }

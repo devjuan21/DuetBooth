@@ -5,6 +5,7 @@ export type BoothMode = 'in-person' | 'online';
 export type CaptureMode = 'async' | 'live';
 
 export type WebRtcSignalType =
+  | 'ready'
   | 'offer'
   | 'answer'
   | 'ice-candidate'
