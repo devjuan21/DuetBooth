@@ -424,7 +424,9 @@ export async function getRecentWebRtcSignals(
 export async function updateLivePresence(
   invitationToken: string,
   isConnected: boolean,
-  cameraReady: boolean
+  cameraReady: boolean,
+  webrtcConnected = false,
+  remoteVideoReady = false
 ): Promise<void> {
   const client = requireSupabase();
   const secret = getParticipantSecret(invitationToken);
@@ -435,6 +437,8 @@ export async function updateLivePresence(
     p_participant_secret: secret,
     p_is_connected: isConnected,
     p_camera_ready: cameraReady,
+    p_webrtc_connected: webrtcConnected,
+    p_remote_video_ready: remoteVideoReady,
   });
 }
 
@@ -468,7 +472,11 @@ export async function scheduleSyncedCapture(
     throw new Error(error.message);
   }
   if (data?.error) {
-    throw new Error(`Unable to schedule capture: ${String(data.error)}`);
+    throw new Error(
+      typeof data.message === 'string'
+        ? data.message
+        : `Unable to schedule capture: ${String(data.error)}`
+    );
   }
 
   return {

@@ -146,6 +146,7 @@ export function LivePhotoboothStudio({
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [remotePlayBlocked, setRemotePlayBlocked] = useState(false);
+  const [remoteVideoPlaying, setRemoteVideoPlaying] = useState(false);
   const [devDiagnosticsEnabled, setDevDiagnosticsEnabled] = useState<boolean>(() => {
     if (import.meta.env.DEV) return true;
     if (typeof window === 'undefined') return false;
@@ -197,27 +198,11 @@ export function LivePhotoboothStudio({
     }
   }, [cameraMuted, startCamera]);
 
-  // Report live presence & camera readiness to DB and notify peer over Realtime Broadcast
-  useEffect(() => {
-    const ready = isStreaming && !cameraMuted;
-    void updateLivePresence(session.invitation_token, true, ready)
-      .then(() => {
-        broadcastEvent('participant_presence_updated', {
-          role: callerRole,
-          cameraReady: ready,
-          ts: Date.now(),
-        });
-      })
-      .catch(() => {
-        // Non-fatal
-      });
-  }, [session.invitation_token, isStreaming, cameraMuted, broadcastEvent, callerRole]);
-
   // Mark disconnected on unmount
   useEffect(() => {
     const token = session.invitation_token;
     return () => {
-      void updateLivePresence(token, false, false).catch(() => {});
+      void updateLivePresence(token, false, false, false, false).catch(() => {});
     };
   }, [session.invitation_token]);
 
@@ -274,8 +259,67 @@ export function LivePhotoboothStudio({
   // Bind remote WebRTC MediaStream whenever remoteStream updates
   useEffect(() => {
     remoteStreamRef.current = remoteStream;
+    if (!remoteStream || remoteStream.getVideoTracks().length === 0) {
+      setRemoteVideoPlaying(false);
+    }
     attachRemoteStream(remoteVideoElRef.current, remoteStream);
   }, [remoteStream, attachRemoteStream]);
+
+  // Reset remoteVideoPlaying whenever WebRTC leaves connected state
+  useEffect(() => {
+    if (webrtcPhase !== 'connected') {
+      setRemoteVideoPlaying(false);
+    }
+  }, [webrtcPhase]);
+
+  // Persist full two-way WebRTC readiness + 10s heartbeat so backend gate never accepts stale state
+  const localCameraReady = isStreaming && !cameraMuted;
+  const localWebRtcConnected = webrtcPhase === 'connected';
+  const localRemoteVideoReady =
+    localWebRtcConnected &&
+    Boolean(remoteStream && remoteStream.getVideoTracks().length > 0) &&
+    remoteVideoPlaying &&
+    !remotePlayBlocked;
+
+  useEffect(() => {
+    const pushReadiness = () => {
+      void updateLivePresence(
+        session.invitation_token,
+        true,
+        localCameraReady,
+        localWebRtcConnected,
+        localRemoteVideoReady
+      )
+        .then(() => {
+          broadcastEvent('participant_presence_updated', {
+            role: callerRole,
+            cameraReady: localCameraReady,
+            webrtcConnected: localWebRtcConnected,
+            remoteVideoReady: localRemoteVideoReady,
+            ts: Date.now(),
+          });
+        })
+        .catch(() => {
+          // Non-fatal
+        });
+    };
+
+    pushReadiness();
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pushReadiness();
+      }
+    }, 10_000);
+
+    return () => window.clearInterval(heartbeat);
+  }, [
+    session.invitation_token,
+    localCameraReady,
+    localWebRtcConnected,
+    localRemoteVideoReady,
+    broadcastEvent,
+    callerRole,
+  ]);
 
   // Generate QR code for creator invite panel while waiting for friend
   const invitationUrl = `${window.location.origin}/join/${session.invitation_token}`;
@@ -513,8 +557,11 @@ export function LivePhotoboothStudio({
     isRetake = false
   ) => {
     if (isScheduling || countdownNumber !== null || isCapturingLocal) return;
-    if (!isStreaming && (target === 'both' || target === callerRole)) {
-      showToast('Turn on your camera before starting the countdown.', 'error');
+    if (!bothWebRtcReady || target !== 'both') {
+      showToast(
+        'Camera connection required. Both participants must have a working live video connection before taking photos together.',
+        'error'
+      );
       return;
     }
     setIsScheduling(true);
@@ -621,21 +668,47 @@ export function LivePhotoboothStudio({
     !isPeerDisconnected &&
     webrtcPhase !== 'failed';
 
+  const remoteParticipantWebRtcReady = Boolean(
+    remoteParticipant?.is_connected &&
+      remoteParticipant?.camera_ready &&
+      remoteParticipant?.webrtc_connected &&
+      remoteParticipant?.remote_video_ready
+  );
+
+  const bothWebRtcReady =
+    bothJoined &&
+    connectionState === 'connected' &&
+    !isPeerDisconnected &&
+    localCameraReady &&
+    localRemoteVideoReady &&
+    remoteParticipantWebRtcReady;
+
+  // Test D: Safely abort any active countdown if two-way WebRTC connection drops mid-countdown
+  useEffect(() => {
+    if (!activeCapture?.capture_id || countdownNumber === null) return;
+    if (!bothWebRtcReady) {
+      processedCaptureIdsRef.current.add(activeCapture.capture_id);
+      setActiveCapture(null);
+      setCountdownNumber(null);
+      showToast(
+        'Camera connection interrupted during countdown — capture aborted safely.',
+        'error'
+      );
+    }
+  }, [activeCapture, countdownNumber, bothWebRtcReady, showToast]);
+
   const webrtcBadgeLabel = (() => {
     if (!bothJoined) return 'Waiting for friend';
+    if (!localCameraReady) return 'Preparing local camera';
     if (isPeerDisconnected) return 'Camera disconnected';
-    switch (webrtcPhase) {
-      case 'connected':
-        return hasLiveRemoteVideo ? 'P2P Video Live' : 'Waiting for peer video…';
-      case 'connecting':
-        return 'Connecting Video…';
-      case 'reconnecting':
-        return 'Reconnecting Video…';
-      case 'failed':
-        return 'Connection Failed';
-      default:
-        return 'Preparing Video…';
+    if (webrtcPhase === 'failed') return 'Connection failed';
+    if (webrtcPhase === 'reconnecting') return 'Reconnecting';
+    if (webrtcPhase === 'connecting') return 'Connecting remote camera';
+    if (bothWebRtcReady) return 'Connected and ready';
+    if (localWebRtcConnected && (!localRemoteVideoReady || !remoteParticipantWebRtcReady)) {
+      return 'Connection degraded';
     }
+    return 'Connecting remote camera';
   })();
 
   return (
@@ -960,6 +1033,10 @@ export function LivePhotoboothStudio({
                   autoPlay
                   playsInline
                   muted
+                  onPlaying={() => setRemoteVideoPlaying(true)}
+                  onCanPlay={() => setRemoteVideoPlaying(true)}
+                  onPause={() => setRemoteVideoPlaying(false)}
+                  onEmptied={() => setRemoteVideoPlaying(false)}
                   className={`h-full w-full -scale-x-100 object-cover transition-opacity duration-200 ${
                     hasLiveRemoteVideo ? 'opacity-100' : 'opacity-0'
                   }`}
@@ -1090,29 +1167,16 @@ export function LivePhotoboothStudio({
 
       {/* Synchronized Capture Action Bar */}
       {(() => {
-        const localCameraReady = isStreaming && !cameraMuted;
-        const remoteCameraReady = Boolean(remoteParticipant?.camera_ready);
-
         const hasCreatorForSlot = creatorPhotos.some(
           (p) => p.photo_order === selectedSlot
         );
         const hasGuestForSlot = guestPhotos.some(
           (p) => p.photo_order === selectedSlot
         );
-        const missingRoleForSlot: ParticipantRole | null =
-          slotFailure && slotFailure.slot === selectedSlot
-            ? slotFailure.role
-            : hasCreatorForSlot && !hasGuestForSlot
-            ? 'guest'
-            : !hasCreatorForSlot && hasGuestForSlot
-            ? 'creator'
-            : null;
-        const missingName =
-          missingRoleForSlot === 'creator'
-            ? creator?.display_name ?? session.creator_name
-            : missingRoleForSlot === 'guest'
-            ? guest?.display_name ?? 'Friend'
-            : null;
+        const slotIsPartial =
+          (hasCreatorForSlot && !hasGuestForSlot) ||
+          (!hasCreatorForSlot && hasGuestForSlot) ||
+          Boolean(slotFailure && slotFailure.slot === selectedSlot);
 
         const isBusy =
           isScheduling ||
@@ -1120,49 +1184,49 @@ export function LivePhotoboothStudio({
           isCapturingLocal ||
           isUploadingSlot !== null;
 
-        const canStartSyncedCapture =
-          bothJoined &&
-          !isPeerDisconnected &&
-          localCameraReady &&
-          remoteCameraReady &&
-          !isBusy;
+        // STRICT SHARED CAPTURE READINESS GATE:
+        // Capture Together & collaborative retakes are ONLY enabled when BOTH participants
+        // have verified two-way live WebRTC video + active local cameras + active Realtime session.
+        const canStartSyncedCapture = bothWebRtcReady && !isBusy;
 
         const phaseLabel = !bothJoined
-          ? 'Waiting for participant'
+          ? 'Waiting for friend'
+          : !localCameraReady
+          ? 'Preparing local camera'
           : isPeerDisconnected
-          ? 'Participant disconnected'
-          : !localCameraReady || !remoteCameraReady
-          ? 'Waiting for both cameras'
+          ? 'Camera disconnected'
+          : webrtcPhase === 'failed'
+          ? 'Connection failed'
+          : webrtcPhase === 'reconnecting'
+          ? 'Reconnecting'
+          : !bothWebRtcReady
+          ? localWebRtcConnected
+            ? 'Connection degraded'
+            : 'Connecting remote camera'
           : countdownNumber !== null
           ? `Countdown · ${countdownNumber}`
           : isCapturingLocal
           ? 'Capturing both cameras'
           : isUploadingSlot !== null
           ? 'Uploading both photos'
-          : missingRoleForSlot
-          ? 'Retry required'
+          : slotIsPartial
+          ? 'Retake required'
           : slotHasBoth
-          ? 'Both photos synchronized'
-          : 'Ready to capture';
+          ? 'Connected and ready'
+          : 'Connected and ready';
 
         const statusMessage = !bothJoined
           ? 'Invite 1 friend first — capture unlocks once both participants join.'
-          : isPeerDisconnected
-          ? `Waiting for ${remoteParticipant?.display_name ?? 'your friend'} to reconnect before capturing.`
-          : !localCameraReady
-          ? 'Turn on your camera to begin synchronized capture.'
-          : !remoteCameraReady
-          ? `Waiting for ${remoteParticipant?.display_name ?? 'your friend'}'s camera to be ready…`
+          : !bothWebRtcReady
+          ? 'Camera connection required. Both participants must have a working live video connection before taking photos together.'
           : countdownNumber !== null
           ? `Hold still — capturing both cameras in ${countdownNumber}…`
           : isCapturingLocal
           ? 'Capturing both local cameras now…'
           : isUploadingSlot !== null
           ? `Uploading Shot ${isUploadingSlot} and syncing with your partner…`
-          : missingRoleForSlot && missingName
-          ? `${missingName}'s photo for Shot ${selectedSlot} is missing${
-              slotFailure?.slot === selectedSlot ? ` (${slotFailure.reason})` : ''
-            }. Retry ${missingName}'s photo without overwriting the other.`
+          : slotIsPartial
+          ? `Shot ${selectedSlot} is incomplete. Retake Shot ${selectedSlot} together to capture a synchronized pair.`
           : bothAllCaptured
           ? `All ${session.photo_count * 2} frames synchronized! Select any shot below to retake together or continue.`
           : `Ready for Shot ${selectedSlot} of ${session.photo_count} — both cameras capture together on 3, 2, 1.`;
@@ -1179,25 +1243,24 @@ export function LivePhotoboothStudio({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {missingRoleForSlot && missingName && (
+              {bothJoined && !bothWebRtcReady && (
                 <button
                   type="button"
-                  disabled={!canStartSyncedCapture}
-                  onClick={() => void handleTriggerCapture(missingRoleForSlot, false)}
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-[var(--color-ink)] bg-[var(--color-surface)] px-5 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)] disabled:opacity-40"
+                  onClick={reconnectWebRtc}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-[var(--color-ink)] bg-[var(--color-surface)] px-5 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Retry {missingName}&apos;s Photo</span>
+                  <span>Reconnect</span>
                 </button>
               )}
 
               <button
                 type="button"
                 disabled={!canStartSyncedCapture}
-                onClick={() => void handleTriggerCapture('both', slotHasBoth)}
+                onClick={() => void handleTriggerCapture('both', slotHasBoth || slotIsPartial)}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                {slotHasBoth && countdownNumber === null ? (
+                {(slotHasBoth || slotIsPartial) && countdownNumber === null ? (
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 ) : (
                   <Camera className="h-4 w-4" aria-hidden="true" />
@@ -1207,13 +1270,13 @@ export function LivePhotoboothStudio({
                     ? `Capturing in ${countdownNumber}…`
                     : isUploadingSlot !== null
                     ? 'Uploading…'
-                    : slotHasBoth
+                    : slotHasBoth || slotIsPartial
                     ? `Retake Shot ${selectedSlot} Together`
                     : `Capture Shot ${selectedSlot} Together`}
                 </span>
               </button>
 
-              {bothAllCaptured && !missingRoleForSlot && (
+              {bothAllCaptured && !slotIsPartial && (
                 <button
                   type="button"
                   disabled={isFinalizing || isBusy}

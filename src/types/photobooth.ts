@@ -117,6 +117,8 @@ export interface PhotoboothParticipant {
   status: ParticipantStatus;
   is_connected?: boolean;
   camera_ready?: boolean;
+  webrtc_connected?: boolean;
+  remote_video_ready?: boolean;
   last_seen_at?: string;
   joined_at: string;
   submitted_at: string | null;
