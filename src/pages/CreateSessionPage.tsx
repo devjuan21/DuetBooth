@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, ArrowRight, Check, Video } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import {
@@ -27,10 +27,7 @@ import {
   saveSessionCustomization,
 } from '../lib/sessionStorage';
 import { isSupabaseConfigured } from '../lib/supabase';
-import {
-  createPhotoboothSession,
-  uploadAndSubmitPhotos,
-} from '../services/photoboothService';
+import { createPhotoboothSession } from '../services/photoboothService';
 import {
   isHeartGuideAvailable,
   isHeartGuideStyle,
@@ -50,7 +47,6 @@ type CreateStep =
   | 'mode'
   | 'count'
   | 'style'
-  | 'capture'
   | 'capture-p1'
   | 'capture-p2'
   | 'template'
@@ -87,8 +83,7 @@ export function CreateSessionPage() {
 
   const isInPerson = boothMode === 'in-person';
   const activeSteps = isInPerson ? IN_PERSON_STEPS : CREATOR_STEPS;
-  const isCaptureStep =
-    step === 'capture' || step === 'capture-p1' || step === 'capture-p2';
+  const isCaptureStep = step === 'capture-p1' || step === 'capture-p2';
   const isStudioStep = step === 'template' || step === 'text' || step === 'result';
 
   const hasUnsavedPhotos =
@@ -168,12 +163,15 @@ export function CreateSessionPage() {
     setStep('style');
   };
 
-  // ONLINE MODE (LIVE WEBRTC): create live session immediately and enter dual-camera studio
-  const handleLaunchLiveBooth = async () => {
+  // ONLINE MODE (LIVE WEBRTC): create live session BEFORE photo capture so friend joins first
+  const handleLaunchLiveBooth = async (overrideStyle?: PhotoStyleId) => {
     const trimmed = displayName.trim();
     if (!trimmed || !photoCount || isSubmitting) return;
 
-    const safeStyle = sanitizePhotoStyleForCount(photoStyle, photoCount);
+    const safeStyle = sanitizePhotoStyleForCount(
+      overrideStyle ?? photoStyle,
+      photoCount
+    );
     setError(null);
     setIsSubmitting(true);
     try {
@@ -187,49 +185,15 @@ export function CreateSessionPage() {
       saveSessionCustomization(created.session.invitation_token, {
         arrangement: undefined,
       });
-      showToast('Live 2-camera booth created! Invite your friend to join.', 'success');
+      showToast('Live booth created! Invite 1 friend to begin.', 'success');
       navigate(`/session/${created.session.invitation_token}`);
     } catch (err) {
       setIsSubmitting(false);
       setError(
         err instanceof Error
           ? err.message
-          : 'Failed to launch live photobooth. Please check your connection.'
+          : 'Failed to create live photobooth. Please check your connection.'
       );
-    }
-  };
-
-  // ONLINE MODE (ASYNC): create remote session, upload photos, navigate to Waiting Room
-  const handleConfirmOnlinePhotos = async (photos: CapturedPhoto[]) => {
-    const trimmed = displayName.trim();
-    if (!trimmed || !photoCount || photos.length !== photoCount) return;
-
-    const safeStyle = sanitizePhotoStyleForCount(photoStyle, photoCount);
-    setCapturedPhotos(photos);
-    setError(null);
-    setIsSubmitting(true);
-    try {
-      const created = await createPhotoboothSession(
-        trimmed,
-        'classic-retro',
-        photoCount,
-        safeStyle
-      );
-      saveSessionCustomization(created.session.invitation_token, {
-        arrangement: undefined,
-      });
-      await uploadAndSubmitPhotos(
-        created.session.id,
-        created.session.invitation_token,
-        'creator',
-        photos.map((c) => c.blob)
-      );
-
-      showToast('Photobooth created & photos uploaded!', 'success');
-      navigate(`/session/${created.session.invitation_token}`);
-    } catch (err) {
-      setIsSubmitting(false);
-      throw err;
     }
   };
 
@@ -342,8 +306,6 @@ export function CreateSessionPage() {
       ? `${displayName.trim() || 'Person 1'} · ${photoCount} photos`
       : step === 'capture-p2'
       ? `${partnerName.trim() || 'Person 2'} · ${photoCount} photos`
-      : step === 'capture'
-      ? `Capture ${photoCount} photos`
       : step === 'template'
       ? 'Customize your layout & theme'
       : step === 'text'
@@ -572,68 +534,49 @@ export function CreateSessionPage() {
 
           {/* STEP 2 — CHOOSE PHOTO STYLE (OPTIONAL) */}
           {step === 'style' && photoCount && (
-            <PhotoStyleSelector
-              selectedStyle={photoStyle}
-              photoCount={photoCount}
-              onSelectStyle={(nextStyle) => {
-                const safe = sanitizePhotoStyleForCount(nextStyle, photoCount);
-                setPhotoStyle(safe);
-                savePhotoStyle(safe);
-              }}
-              onBack={() => setStep('count')}
-              onContinue={() => setStep(isInPerson ? 'capture-p1' : 'capture')}
-              onSkip={() => {
-                setPhotoStyle('free-style');
-                savePhotoStyle('free-style');
-                setStep(isInPerson ? 'capture-p1' : 'capture');
-              }}
-            />
-          )}
-
-          {/* STEP 3 (ONLINE) — TAKE PHOTOS & INVITE (OR LAUNCH LIVE WEBRTC BOOTH) */}
-          {step === 'capture' && photoCount && (
-            <div>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setStep('style')}
-                  disabled={isSubmitting}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] disabled:opacity-40 sm:text-sm"
+            <div className="space-y-4">
+              {error && (
+                <div
+                  role="alert"
+                  className="mx-auto flex max-w-3xl items-center gap-2 border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-4 py-3 text-sm text-[var(--color-danger-text)]"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Photo Style
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleLaunchLiveBooth()}
-                  disabled={isSubmitting}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-xs font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40 sm:text-sm"
-                >
-                  <Video className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {isSubmitting
-                      ? 'Launching Live Booth…'
-                      : 'Launch Live 2-Camera Booth (WebRTC)'}
-                  </span>
-                </button>
-              </div>
-
-              <CameraBooth
-                key="online-creator"
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+              <PhotoStyleSelector
+                selectedStyle={photoStyle}
                 photoCount={photoCount}
-                participantName={displayName.trim()}
-                photoStyle={photoStyle}
-                participantRole="creator"
-                initialPhotos={capturedPhotos}
-                confirmLabel={
-                  photoStyle === 'together-heart'
-                    ? 'Submit My Half & Invite Friend'
-                    : 'Save Photos & Invite Friend'
+                onSelectStyle={(nextStyle) => {
+                  const safe = sanitizePhotoStyleForCount(nextStyle, photoCount);
+                  setPhotoStyle(safe);
+                  savePhotoStyle(safe);
+                }}
+                onBack={() => setStep('count')}
+                continueLabel={
+                  isInPerson
+                    ? 'Continue to Camera'
+                    : isSubmitting
+                    ? 'Creating Live Booth…'
+                    : 'Create Booth & Invite 1 Friend'
                 }
-                onProgressChange={handleProgressChange}
-                onConfirmPhotos={handleConfirmOnlinePhotos}
                 isSubmitting={isSubmitting}
+                onContinue={() => {
+                  if (isInPerson) {
+                    setStep('capture-p1');
+                  } else {
+                    void handleLaunchLiveBooth();
+                  }
+                }}
+                onSkip={() => {
+                  setPhotoStyle('free-style');
+                  savePhotoStyle('free-style');
+                  if (isInPerson) {
+                    setStep('capture-p1');
+                  } else {
+                    void handleLaunchLiveBooth('free-style');
+                  }
+                }}
               />
             </div>
           )}

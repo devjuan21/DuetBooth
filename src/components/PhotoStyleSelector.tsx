@@ -10,6 +10,8 @@ interface PhotoStyleSelectorProps {
   onBack: () => void;
   onContinue: () => void;
   onSkip: () => void;
+  continueLabel?: string;
+  isSubmitting?: boolean;
 }
 
 function StyleVisualDiagram({
@@ -111,6 +113,8 @@ export function PhotoStyleSelector({
   onBack,
   onContinue,
   onSkip,
+  continueLabel = 'Continue to Camera',
+  isSubmitting = false,
 }: PhotoStyleSelectorProps) {
   const availableStyles = getAvailablePhotoStyles(photoCount);
   const heartAvailable = isHeartGuideAvailable(photoCount);
@@ -209,7 +213,8 @@ export function PhotoStyleSelector({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] px-5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)]"
+          disabled={isSubmitting}
+          className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] px-5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] disabled:opacity-40"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Back</span>
@@ -218,9 +223,10 @@ export function PhotoStyleSelector({
         <button
           type="button"
           onClick={onContinue}
-          className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--color-ink)] px-7 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90"
+          disabled={isSubmitting}
+          className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--color-ink)] px-7 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
-          <span>Continue to Camera</span>
+          <span>{continueLabel}</span>
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>

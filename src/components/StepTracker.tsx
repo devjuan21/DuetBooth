@@ -9,8 +9,8 @@ export const CREATOR_STEPS: WorkflowStep[] = [
   { id: 'mode', label: 'Experience' },
   { id: 'count', label: 'Photos' },
   { id: 'style', label: 'Style' },
+  { id: 'invite', label: 'Invite 1' },
   { id: 'capture', label: 'Take Photos' },
-  { id: 'invite', label: 'Invite' },
   { id: 'template', label: 'Template' },
   { id: 'text', label: 'Text' },
   { id: 'result', label: 'Download' },
@@ -28,11 +28,11 @@ export const IN_PERSON_STEPS: WorkflowStep[] = [
 ];
 
 export const GUEST_STEPS: WorkflowStep[] = [
-  { id: 'join', label: 'Join Session' },
+  { id: 'join', label: 'Join Booth' },
   { id: 'capture', label: 'Take Photos' },
-  { id: 'template', label: 'Customize Template' },
-  { id: 'text', label: 'Add Text' },
-  { id: 'result', label: 'Final Collage' },
+  { id: 'template', label: 'Template' },
+  { id: 'text', label: 'Text' },
+  { id: 'result', label: 'Download' },
 ];
 
 interface StepTrackerProps {

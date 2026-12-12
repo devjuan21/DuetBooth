@@ -6,11 +6,13 @@ import {
   measureServerClockOffsetMs,
 } from '../services/photoboothService';
 import type {
+  ParticipantRole,
   PhotoboothParticipant,
   PhotoboothPhoto,
   PhotoboothResult,
   PhotoboothSession,
   SessionStatePayload,
+  SyncedCaptureState,
   TemplateCustomization,
 } from '../types/photobooth';
 
@@ -18,6 +20,22 @@ export interface CustomizationSyncPatch {
   senderId: string;
   ts: number;
   patch: Partial<TemplateCustomization>;
+}
+
+export interface LiveCaptureBroadcast {
+  captureState: SyncedCaptureState;
+  serverNow?: string;
+  senderId?: string;
+  ts: number;
+}
+
+export interface CaptureFeedbackEvent {
+  captureId: string;
+  photoOrder: number;
+  role: ParticipantRole;
+  kind: 'uploaded' | 'failed';
+  reason?: string;
+  ts: number;
 }
 
 export interface UsePhotoboothSessionReturn {
@@ -39,6 +57,8 @@ export interface UsePhotoboothSessionReturn {
   refresh: () => Promise<void>;
   broadcastEvent: (event: string, payload?: Record<string, unknown>) => void;
   remoteCustomizationPatch: CustomizationSyncPatch | null;
+  liveCaptureBroadcast: LiveCaptureBroadcast | null;
+  captureFeedbackEvent: CaptureFeedbackEvent | null;
 }
 
 export function usePhotoboothSession(
@@ -58,6 +78,10 @@ export function usePhotoboothSession(
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [remoteCustomizationPatch, setRemoteCustomizationPatch] =
     useState<CustomizationSyncPatch | null>(null);
+  const [liveCaptureBroadcast, setLiveCaptureBroadcast] =
+    useState<LiveCaptureBroadcast | null>(null);
+  const [captureFeedbackEvent, setCaptureFeedbackEvent] =
+    useState<CaptureFeedbackEvent | null>(null);
   const wasPeerOnlineRef = useRef(false);
 
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
@@ -195,6 +219,28 @@ export function usePhotoboothSession(
         if (callerId && data.senderId === callerId) return;
         setRemoteCustomizationPatch(data);
       })
+      .on('broadcast', { event: 'capture_scheduled' }, ({ payload }) => {
+        const data = payload as LiveCaptureBroadcast | undefined;
+        if (!data || !data.captureState?.capture_id) return;
+        if (data.serverNow) {
+          const serverMs = new Date(data.serverNow).getTime();
+          if (Number.isFinite(serverMs)) {
+            setServerClockOffsetMs(Math.round(serverMs - Date.now()));
+          }
+        }
+        setLiveCaptureBroadcast(data);
+      })
+      .on('broadcast', { event: 'capture_photo_uploaded' }, ({ payload }) => {
+        const data = payload as CaptureFeedbackEvent | undefined;
+        if (!data || !data.captureId) return;
+        setCaptureFeedbackEvent({ ...data, kind: 'uploaded' });
+        void refresh();
+      })
+      .on('broadcast', { event: 'capture_participant_failed' }, ({ payload }) => {
+        const data = payload as CaptureFeedbackEvent | undefined;
+        if (!data || !data.captureId) return;
+        setCaptureFeedbackEvent({ ...data, kind: 'failed' });
+      })
       .on('presence', { event: 'sync' }, () => {
         const presenceState = channel.presenceState();
         const keys = Object.keys(presenceState);
@@ -271,5 +317,7 @@ export function usePhotoboothSession(
     refresh,
     broadcastEvent,
     remoteCustomizationPatch,
+    liveCaptureBroadcast,
+    captureFeedbackEvent,
   };
 }

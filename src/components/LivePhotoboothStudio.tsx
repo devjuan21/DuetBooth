@@ -19,6 +19,10 @@ import {
 } from 'lucide-react';
 import { useCamera } from '../hooks/useCamera';
 import { useWebRtcPeer } from '../hooks/useWebRtcPeer';
+import type {
+  CaptureFeedbackEvent,
+  LiveCaptureBroadcast,
+} from '../hooks/usePhotoboothSession';
 import { useToast } from './ToastProvider';
 import {
   finalizeLiveSession,
@@ -50,6 +54,9 @@ interface LivePhotoboothStudioProps {
   peerDisconnected: boolean;
   serverClockOffsetMs: number;
   refresh: () => Promise<void>;
+  broadcastEvent: (event: string, payload?: Record<string, unknown>) => void;
+  liveCaptureBroadcast: LiveCaptureBroadcast | null;
+  captureFeedbackEvent: CaptureFeedbackEvent | null;
   onCancelInvitation?: () => Promise<void>;
 }
 
@@ -65,6 +72,9 @@ export function LivePhotoboothStudio({
   peerDisconnected,
   serverClockOffsetMs,
   refresh,
+  broadcastEvent,
+  liveCaptureBroadcast,
+  captureFeedbackEvent,
   onCancelInvitation,
 }: LivePhotoboothStudioProps) {
   const { showToast } = useToast();
@@ -124,9 +134,15 @@ export function LivePhotoboothStudio({
   const [activeCapture, setActiveCapture] = useState<SyncedCaptureState | null>(null);
   const [showFlash, setShowFlash] = useState(false);
   const [isScheduling, setIsScheduling] = useState(false);
+  const [isCapturingLocal, setIsCapturingLocal] = useState(false);
   const [isUploadingSlot, setIsUploadingSlot] = useState<number | null>(null);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [localPreviews, setLocalPreviews] = useState<Record<number, string>>({});
+  const [slotFailure, setSlotFailure] = useState<{
+    slot: number;
+    role: ParticipantRole;
+    reason: string;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [remotePlayBlocked, setRemotePlayBlocked] = useState(false);
@@ -247,16 +263,28 @@ export function LivePhotoboothStudio({
     };
   }, [bothJoined, invitationUrl]);
 
-  // Execute the local photo capture & upload for a given capture event
+  // Execute the local photo capture & upload from THIS device's own local camera
   const executeLocalCapture = useCallback(
     async (slot: number, captureId: string) => {
+      setIsCapturingLocal(true);
       setShowFlash(true);
       window.setTimeout(() => setShowFlash(false), 180);
 
       const frame = await captureFrame();
+      setIsCapturingLocal(false);
+
       if (!frame) {
+        const reason = 'Camera was not ready at capture time.';
+        setSlotFailure({ slot, role: callerRole, reason });
+        broadcastEvent('capture_participant_failed', {
+          captureId,
+          photoOrder: slot,
+          role: callerRole,
+          reason,
+          ts: Date.now(),
+        });
         showToast(
-          'Your camera was not ready at capture time. Enable camera and retake this frame.',
+          'Your camera was not ready at capture time. Retry your photo below.',
           'error'
         );
         return;
@@ -265,7 +293,7 @@ export function LivePhotoboothStudio({
       setLocalPreviews((prev) => ({ ...prev, [slot]: frame.dataUrl }));
       setIsUploadingSlot(slot);
       try {
-        await uploadAndUpsertLivePhoto(
+        const res = await uploadAndUpsertLivePhoto(
           session.id,
           session.invitation_token,
           callerRole,
@@ -273,34 +301,119 @@ export function LivePhotoboothStudio({
           frame.blob,
           captureId
         );
-        showToast(`Frame ${slot} captured & synced!`, 'success');
+        setSlotFailure((prev) =>
+          prev && prev.slot === slot && prev.role === callerRole ? null : prev
+        );
+        broadcastEvent('capture_photo_uploaded', {
+          captureId,
+          photoOrder: slot,
+          role: callerRole,
+          ts: Date.now(),
+        });
+        if (res.captureState?.status === 'synced') {
+          showToast(`Shot ${slot} synchronized for both participants!`, 'success');
+        } else {
+          showToast(`Your Shot ${slot} uploaded — waiting for partner's photo…`, 'info');
+        }
         await refresh();
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : `Failed to save frame ${slot}.`,
-          'error'
-        );
+        const reason =
+          err instanceof Error ? err.message : `Failed to upload shot ${slot}.`;
+        setSlotFailure({ slot, role: callerRole, reason });
+        broadcastEvent('capture_participant_failed', {
+          captureId,
+          photoOrder: slot,
+          role: callerRole,
+          reason,
+          ts: Date.now(),
+        });
+        showToast(reason, 'error');
       } finally {
         setIsUploadingSlot(null);
       }
     },
-    [captureFrame, callerRole, refresh, session.id, session.invitation_token, showToast]
+    [
+      broadcastEvent,
+      captureFrame,
+      callerRole,
+      refresh,
+      session.id,
+      session.invitation_token,
+      showToast,
+    ]
   );
 
-  // Sync incoming server capture_state into local activeCapture
+  // Shared helper to ingest an incoming capture event (from instant Broadcast OR durable DB state)
+  const acceptCaptureEvent = useCallback(
+    (incoming: SyncedCaptureState | null | undefined, serverNow?: string) => {
+      if (!incoming || !incoming.capture_id || !incoming.capture_at || !incoming.photo_order) {
+        return;
+      }
+      if (processedCaptureIdsRef.current.has(incoming.capture_id)) return;
+
+      const target = incoming.target ?? 'both';
+      const appliesToMe = target === 'both' || target === callerRole;
+      const alreadyUploadedMe =
+        callerRole === 'creator'
+          ? Boolean(incoming.creator_uploaded)
+          : Boolean(incoming.guest_uploaded);
+
+      // Accept 'counting', or 'partial' if partner finished first and this device hasn't captured yet
+      const isActionable =
+        incoming.status === 'counting' ||
+        (incoming.status === 'partial' && appliesToMe && !alreadyUploadedMe);
+
+      if (!isActionable) return;
+
+      if (serverNow) {
+        const serverMs = new Date(serverNow).getTime();
+        if (Number.isFinite(serverMs)) {
+          clockOffsetRef.current = Math.round(serverMs - Date.now());
+        }
+      }
+
+      setSlotFailure((prev) =>
+        prev && prev.slot === incoming.photo_order ? null : prev
+      );
+      setSelectedSlot(incoming.photo_order);
+      setActiveCapture(incoming);
+    },
+    [callerRole]
+  );
+
+  // Fast path (<50ms): Receive shared capture event via Supabase Realtime Broadcast
   useEffect(() => {
-    const incoming = session.capture_state;
-    if (
-      !incoming ||
-      !incoming.capture_id ||
-      !incoming.capture_at ||
-      incoming.status !== 'counting'
-    ) {
-      return;
+    if (!liveCaptureBroadcast?.captureState) return;
+    acceptCaptureEvent(
+      liveCaptureBroadcast.captureState,
+      liveCaptureBroadcast.serverNow
+    );
+  }, [liveCaptureBroadcast, acceptCaptureEvent]);
+
+  // Durable fallback: Receive shared capture event via Postgres Realtime session.capture_state
+  useEffect(() => {
+    acceptCaptureEvent(session.capture_state);
+  }, [session.capture_state, acceptCaptureEvent]);
+
+  // React to partner upload / failure feedback events in real time
+  useEffect(() => {
+    if (!captureFeedbackEvent) return;
+    if (captureFeedbackEvent.kind === 'failed') {
+      setSlotFailure({
+        slot: captureFeedbackEvent.photoOrder,
+        role: captureFeedbackEvent.role,
+        reason: captureFeedbackEvent.reason || 'Capture or upload failed.',
+      });
+    } else if (captureFeedbackEvent.kind === 'uploaded') {
+      setSlotFailure((prev) =>
+        prev &&
+        prev.slot === captureFeedbackEvent.photoOrder &&
+        prev.role === captureFeedbackEvent.role
+          ? null
+          : prev
+      );
     }
-    if (processedCaptureIdsRef.current.has(incoming.capture_id)) return;
-    setActiveCapture(incoming);
-  }, [session.capture_state]);
+  }, [captureFeedbackEvent]);
 
   // Server-timestamp-synchronized countdown loop
   useEffect(() => {
@@ -324,9 +437,9 @@ export function LivePhotoboothStudio({
     const slot = activeCapture.photo_order;
     const target = activeCapture.target ?? 'both';
 
-    // Guard against stale capture states from > 8s ago after a refresh
+    // Guard against stale capture states from > 15s ago after a page refresh
     const initialRemaining = targetTimeMs - (Date.now() + clockOffsetRef.current);
-    if (initialRemaining < -4000) {
+    if (initialRemaining < -15_000) {
       processedCaptureIdsRef.current.add(captureId);
       setActiveCapture(null);
       setCountdownNumber(null);
@@ -362,19 +475,24 @@ export function LivePhotoboothStudio({
     };
   }, [activeCapture, callerRole, executeLocalCapture]);
 
-  const handleTriggerCapture = async (target: 'both' | 'creator' | 'guest') => {
-    if (isScheduling || countdownNumber !== null) return;
+  const handleTriggerCapture = async (
+    target: 'both' | 'creator' | 'guest',
+    isRetake = false
+  ) => {
+    if (isScheduling || countdownNumber !== null || isCapturingLocal) return;
     if (!isStreaming && (target === 'both' || target === callerRole)) {
       showToast('Turn on your camera before starting the countdown.', 'error');
       return;
     }
     setIsScheduling(true);
+    setSlotFailure(null);
     try {
       const res = await scheduleSyncedCapture(
         session.invitation_token,
         selectedSlot,
         3400,
-        target
+        target,
+        isRetake
       );
       if (res.serverNow) {
         const serverMs = new Date(res.serverNow).getTime();
@@ -383,7 +501,14 @@ export function LivePhotoboothStudio({
         }
       }
       if (res.captureState?.capture_id) {
-        setActiveCapture(res.captureState);
+        // Broadcast immediately to partner (<50ms) AND start local countdown
+        broadcastEvent('capture_scheduled', {
+          captureState: res.captureState,
+          serverNow: res.serverNow,
+          senderId: callerId,
+          ts: Date.now(),
+        });
+        acceptCaptureEvent(res.captureState, res.serverNow);
       }
     } catch (err) {
       showToast(
@@ -919,75 +1044,147 @@ export function LivePhotoboothStudio({
       </div>
 
       {/* Synchronized Capture Action Bar */}
-      <div className="flex flex-col gap-4 border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-            Synchronized Capture Controller
-          </p>
-          <p className="mt-0.5 text-sm font-medium text-[var(--color-ink)]">
-            {!bothJoined
-              ? 'Waiting for your friend to join before capturing together.'
-              : bothAllCaptured
-              ? `All ${session.photo_count * 2} frames captured! Retake any slot below or continue.`
-              : `Ready for Shot ${selectedSlot} of ${session.photo_count} — both cameras capture on 3, 2, 1.`}
-          </p>
-        </div>
+      {(() => {
+        const localCameraReady = isStreaming && !cameraMuted;
+        const remoteCameraReady = Boolean(remoteParticipant?.camera_ready);
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={
-              !bothJoined ||
-              !isStreaming ||
-              cameraMuted ||
-              isScheduling ||
-              countdownNumber !== null
-            }
-            onClick={() => void handleTriggerCapture('both')}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
-          >
-            <Camera className="h-4 w-4" aria-hidden="true" />
-            <span>
-              {countdownNumber !== null
-                ? `Capturing in ${countdownNumber}…`
-                : slotHasBoth
-                ? `Retake Both (Shot ${selectedSlot})`
-                : `Capture Shot ${selectedSlot} Together`}
-            </span>
-          </button>
+        const hasCreatorForSlot = creatorPhotos.some(
+          (p) => p.photo_order === selectedSlot
+        );
+        const hasGuestForSlot = guestPhotos.some(
+          (p) => p.photo_order === selectedSlot
+        );
+        const missingRoleForSlot: ParticipantRole | null =
+          slotFailure && slotFailure.slot === selectedSlot
+            ? slotFailure.role
+            : hasCreatorForSlot && !hasGuestForSlot
+            ? 'guest'
+            : !hasCreatorForSlot && hasGuestForSlot
+            ? 'creator'
+            : null;
+        const missingName =
+          missingRoleForSlot === 'creator'
+            ? creator?.display_name ?? session.creator_name
+            : missingRoleForSlot === 'guest'
+            ? guest?.display_name ?? 'Friend'
+            : null;
 
-          {bothJoined && localPhotos.some((p) => p.photo_order === selectedSlot) && (
-            <button
-              type="button"
-              disabled={
-                !isStreaming ||
-                cameraMuted ||
-                isScheduling ||
-                countdownNumber !== null
-              }
-              onClick={() => void handleTriggerCapture(callerRole)}
-              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-4 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)] disabled:opacity-40"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Retake Mine (#{selectedSlot})</span>
-            </button>
-          )}
+        const isBusy =
+          isScheduling ||
+          countdownNumber !== null ||
+          isCapturingLocal ||
+          isUploadingSlot !== null;
 
-          {bothAllCaptured && (
-            <button
-              type="button"
-              disabled={isFinalizing || countdownNumber !== null}
-              onClick={() => void handleContinueToTemplates()}
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-emerald-700 px-6 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <span>
-                {isFinalizing ? 'Unlocking Studio…' : 'Customize Templates'}
-              </span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
+        const canStartSyncedCapture =
+          bothJoined &&
+          !isPeerDisconnected &&
+          localCameraReady &&
+          remoteCameraReady &&
+          !isBusy;
+
+        const phaseLabel = !bothJoined
+          ? 'Waiting for participant'
+          : isPeerDisconnected
+          ? 'Participant disconnected'
+          : !localCameraReady || !remoteCameraReady
+          ? 'Waiting for both cameras'
+          : countdownNumber !== null
+          ? `Countdown · ${countdownNumber}`
+          : isCapturingLocal
+          ? 'Capturing both cameras'
+          : isUploadingSlot !== null
+          ? 'Uploading both photos'
+          : missingRoleForSlot
+          ? 'Retry required'
+          : slotHasBoth
+          ? 'Both photos synchronized'
+          : 'Ready to capture';
+
+        const statusMessage = !bothJoined
+          ? 'Invite 1 friend first — capture unlocks once both participants join.'
+          : isPeerDisconnected
+          ? `Waiting for ${remoteParticipant?.display_name ?? 'your friend'} to reconnect before capturing.`
+          : !localCameraReady
+          ? 'Turn on your camera to begin synchronized capture.'
+          : !remoteCameraReady
+          ? `Waiting for ${remoteParticipant?.display_name ?? 'your friend'}'s camera to be ready…`
+          : countdownNumber !== null
+          ? `Hold still — capturing both cameras in ${countdownNumber}…`
+          : isCapturingLocal
+          ? 'Capturing both local cameras now…'
+          : isUploadingSlot !== null
+          ? `Uploading Shot ${isUploadingSlot} and syncing with your partner…`
+          : missingRoleForSlot && missingName
+          ? `${missingName}'s photo for Shot ${selectedSlot} is missing${
+              slotFailure?.slot === selectedSlot ? ` (${slotFailure.reason})` : ''
+            }. Retry ${missingName}'s photo without overwriting the other.`
+          : bothAllCaptured
+          ? `All ${session.photo_count * 2} frames synchronized! Select any shot below to retake together or continue.`
+          : `Ready for Shot ${selectedSlot} of ${session.photo_count} — both cameras capture together on 3, 2, 1.`;
+
+        return (
+          <div className="flex flex-col gap-4 border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+                Synchronized Capture · {phaseLabel}
+              </p>
+              <p className="mt-0.5 text-sm font-medium text-[var(--color-ink)]">
+                {statusMessage}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {missingRoleForSlot && missingName && (
+                <button
+                  type="button"
+                  disabled={!canStartSyncedCapture}
+                  onClick={() => void handleTriggerCapture(missingRoleForSlot, false)}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-[var(--color-ink)] bg-[var(--color-surface)] px-5 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)] disabled:opacity-40"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry {missingName}&apos;s Photo</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!canStartSyncedCapture}
+                onClick={() => void handleTriggerCapture('both', slotHasBoth)}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                {slotHasBoth && countdownNumber === null ? (
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Camera className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {countdownNumber !== null
+                    ? `Capturing in ${countdownNumber}…`
+                    : isUploadingSlot !== null
+                    ? 'Uploading…'
+                    : slotHasBoth
+                    ? `Retake Shot ${selectedSlot} Together`
+                    : `Capture Shot ${selectedSlot} Together`}
+                </span>
+              </button>
+
+              {bothAllCaptured && !missingRoleForSlot && (
+                <button
+                  type="button"
+                  disabled={isFinalizing || isBusy}
+                  onClick={() => void handleContinueToTemplates()}
+                  className="inline-flex h-11 items-center gap-2 rounded-full bg-emerald-700 px-6 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  <span>
+                    {isFinalizing ? 'Unlocking Studio…' : 'Customize Templates'}
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Shared Filmstrip Progress & Individual Retake Selector */}
       <section

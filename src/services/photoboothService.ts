@@ -442,7 +442,8 @@ export async function scheduleSyncedCapture(
   invitationToken: string,
   photoOrder: number,
   delayMs = 3400,
-  target: 'both' | 'creator' | 'guest' = 'both'
+  target: 'both' | 'creator' | 'guest' = 'both',
+  isRetake = false
 ): Promise<{
   captureState: SyncedCaptureState;
   serverNow: string;
@@ -460,6 +461,7 @@ export async function scheduleSyncedCapture(
     p_photo_order: photoOrder,
     p_delay_ms: delayMs,
     p_target: target,
+    p_is_retake: isRetake,
   });
 
   if (error) {
@@ -483,7 +485,12 @@ export async function uploadAndUpsertLivePhoto(
   photoOrder: number,
   blob: Blob,
   captureId?: string
-): Promise<{ creatorCount: number; guestCount: number; bothReady: boolean }> {
+): Promise<{
+  creatorCount: number;
+  guestCount: number;
+  bothReady: boolean;
+  captureState?: SyncedCaptureState;
+}> {
   const client = requireSupabase();
   await ensureAnonymousAuth();
 
@@ -523,6 +530,7 @@ export async function uploadAndUpsertLivePhoto(
     creatorCount: Number(data?.creator_count ?? 0),
     guestCount: Number(data?.guest_count ?? 0),
     bothReady: Boolean(data?.both_ready),
+    captureState: data?.capture_state as SyncedCaptureState | undefined,
   };
 }
 

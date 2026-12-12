@@ -16,12 +16,15 @@ export interface SyncedCaptureState {
   capture_id?: string;
   photo_order?: number;
   target?: 'both' | 'creator' | 'guest';
+  is_retake?: boolean;
   initiated_by?: string;
   initiated_role?: ParticipantRole;
   scheduled_at?: string;
   capture_at?: string;
   delay_ms?: number;
-  status?: 'idle' | 'counting' | 'captured';
+  status?: 'idle' | 'counting' | 'partial' | 'synced' | 'captured';
+  creator_uploaded?: boolean;
+  guest_uploaded?: boolean;
 }
 
 export interface WebRtcSignalRecord {
@@ -125,6 +128,7 @@ export interface PhotoboothPhoto {
   participant_id: string;
   photo_url: string;
   photo_order: number;
+  capture_id?: string | null;
   created_at: string;
 }
 

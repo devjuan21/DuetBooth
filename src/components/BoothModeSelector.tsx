@@ -28,14 +28,14 @@ const MODE_OPTIONS: {
   },
   {
     id: 'online',
-    badge: 'REMOTE',
+    badge: 'REMOTE · LIVE',
     title: "We're Apart",
     description:
-      'Invite your friend through a private link. Each of you can take photos using your own device.',
+      'Invite your friend into a private live 2-camera booth. See each other in real time and capture photos together on one synchronized countdown.',
     highlights: [
-      'Private invite link & QR code',
-      'Live 2-camera WebRTC booth or async',
-      'Customize your final strip together',
+      'Invite 1 friend before capture begins',
+      'Live two-way WebRTC camera preview',
+      'Synchronized countdown & shared templates',
     ],
   },
 ];

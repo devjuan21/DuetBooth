@@ -8,7 +8,7 @@ const FAQ_ITEMS = [
   {
     question: 'How do two people take photos from different devices?',
     answer:
-      'One person creates a photobooth session, takes 2 to 4 photos, and shares the generated invitation link. The second person opens that link on their own phone or computer, takes the matching number of photos, and DuetBooth combines both sets into one strip automatically.',
+      'One person creates a photobooth session and shares the private invitation link or QR code with one friend. Both participants join the same live 2-camera booth, see each other in real time, and capture every photo together on a synchronized countdown before customizing one shared strip.',
   },
   {
     question: 'Do we need to sign up or create an account?',
@@ -18,7 +18,7 @@ const FAQ_ITEMS = [
   {
     question: 'What happens if I refresh the browser?',
     answer:
-      'Once you confirm and upload your pictures, your submitted frames and session progress are saved in the database. Refreshing the Waiting Room or Invitation page restores your session automatically.',
+      'Captured photos and session progress are saved in real time to your session. Refreshing the booth page automatically reconnects you to your session without losing saved frames.',
   },
   {
     question: 'Can a third person join our invitation link?',
@@ -47,9 +47,9 @@ export function HomePage() {
                 A Little Photo Booth, Made for Two.
               </h1>
               <p className="mt-6 max-w-lg text-lg leading-relaxed text-[var(--color-ink-muted)]">
-                Take pictures separately from different devices and automatically combine
-                them into one shared photo strip—synchronized in real time, ready to
-                download and keep.
+                Connect live from two devices, see each other on camera, and capture
+                synchronized photos together into one shared photo strip—ready to
+                customize, download, and keep.
               </p>
 
               <div className="mt-9 flex flex-wrap items-center gap-3.5">
@@ -158,35 +158,35 @@ export function HomePage() {
 
             <div className="mt-10 grid gap-6 md:grid-cols-3">
               <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)] p-6">
-                <Camera className="h-5 w-5 text-[var(--color-ink)]" />
+                <Link2 className="h-5 w-5 text-[var(--color-ink)]" />
                 <h3 className="mt-4 font-serif text-2xl text-[var(--color-ink)]">
-                  Create &amp; Capture
+                  Create &amp; Invite 1 Friend
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-                  Enter your name, pick a template and frame count (2, 3, or 4), and take
-                  your pictures right in the browser with a 3-2-1 countdown.
+                  Choose your frame count (2, 3, or 4 each) and send your private
+                  invitation link or QR code so your friend joins the booth first.
                 </p>
               </div>
 
               <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)] p-6">
-                <Link2 className="h-5 w-5 text-[var(--color-ink)]" />
+                <Camera className="h-5 w-5 text-[var(--color-ink)]" />
                 <h3 className="mt-4 font-serif text-2xl text-[var(--color-ink)]">
-                  Share the Invitation
+                  Take Photos Together
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-                  Send your private one-time invitation link. Your friend sees your name
-                  and frames, then captures their matching set on their own device.
+                  See each other live on camera from two devices and capture every shot
+                  together on one synchronized 3-2-1 countdown.
                 </p>
               </div>
 
               <div className="border border-[var(--color-hairline)] bg-[var(--color-linen)] p-6">
                 <Sparkles className="h-5 w-5 text-[var(--color-ink)]" />
                 <h3 className="mt-4 font-serif text-2xl text-[var(--color-ink)]">
-                  Combined Automatically
+                  Customize &amp; Download
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-muted)]">
-                  As soon as both sets are submitted, DuetBooth renders your shared
-                  photobooth strip as a downloadable high-resolution PNG.
+                  Customize your shared Polaroid or photo-strip template together in real
+                  time, add optional text, and download a high-resolution PNG.
                 </p>
               </div>
             </div>
