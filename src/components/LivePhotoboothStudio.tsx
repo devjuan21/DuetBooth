@@ -626,7 +626,7 @@ export function LivePhotoboothStudio({
     if (isPeerDisconnected) return 'Camera disconnected';
     switch (webrtcPhase) {
       case 'connected':
-        return 'P2P Video Live';
+        return hasLiveRemoteVideo ? 'P2P Video Live' : 'Waiting for peer video…';
       case 'connecting':
         return 'Connecting Video…';
       case 'reconnecting':
@@ -655,7 +655,7 @@ export function LivePhotoboothStudio({
           <span className="hidden h-3 w-px bg-[var(--color-hairline)] sm:inline-block" />
 
           <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
-            {webrtcPhase === 'connected' ? (
+            {webrtcPhase === 'connected' && hasLiveRemoteVideo ? (
               <Wifi className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
             ) : (
               <WifiOff className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />

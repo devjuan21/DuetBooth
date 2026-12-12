@@ -171,28 +171,6 @@ export function useWebRtcPeer({
     []
   );
 
-  // Sync localStream ref and hot-swap outgoing video track without dropping the call
-  useEffect(() => {
-    localStreamRef.current = localStream;
-    const videoTrack = localStream?.getVideoTracks()[0] ?? null;
-    patchDiag({ hasLocalStream: Boolean(videoTrack) });
-
-    const pc = pcRef.current;
-    if (!pc || pc.signalingState === 'closed') return;
-
-    if (videoSenderRef.current) {
-      void videoSenderRef.current.replaceTrack(videoTrack).catch(() => {
-        // Non-fatal if sender is closing
-      });
-    } else if (videoTrack && localStream) {
-      try {
-        videoSenderRef.current = pc.addTrack(videoTrack, localStream);
-      } catch {
-        // Ignore duplicate track
-      }
-    }
-  }, [localStream, patchDiag]);
-
   const emitSignal = useCallback(
     async (
       signalType: WebRtcSignalType,
@@ -237,6 +215,64 @@ export function useWebRtcPeer({
     },
     [callerId, invitationToken, patchDiag]
   );
+
+  // Sync localStream ref and hot-swap outgoing video track without dropping the call
+  useEffect(() => {
+    localStreamRef.current = localStream;
+    const videoTrack = localStream?.getVideoTracks()[0] ?? null;
+    patchDiag({ hasLocalStream: Boolean(videoTrack) });
+
+    const pc = pcRef.current;
+    if (!pc || pc.signalingState === 'closed') return;
+
+    const syncLocalTrack = async () => {
+      const videoTransceiver = pc
+        .getTransceivers()
+        .find(
+          (t) =>
+            t.sender === videoSenderRef.current ||
+            t.receiver.track?.kind === 'video' ||
+            t.sender.track?.kind === 'video'
+        );
+
+      if (videoTransceiver) {
+        videoSenderRef.current = videoTransceiver.sender;
+        if (videoTrack) {
+          if (videoTransceiver.direction !== 'sendrecv') {
+            videoTransceiver.direction = 'sendrecv';
+          }
+          try {
+            await videoTransceiver.sender.replaceTrack(videoTrack);
+          } catch {
+            // Non-fatal if sender is closing
+          }
+          // If the negotiated SDP direction wasn't sending yet, trigger clean renegotiation
+          if (
+            pc.signalingState === 'stable' &&
+            videoTransceiver.currentDirection &&
+            videoTransceiver.currentDirection !== 'sendrecv' &&
+            videoTransceiver.currentDirection !== 'sendonly'
+          ) {
+            void emitSignal('renegotiate', { ts: Date.now() });
+          }
+        } else {
+          try {
+            await videoTransceiver.sender.replaceTrack(null);
+          } catch {
+            // Non-fatal
+          }
+        }
+      } else if (callerRole === 'creator' && videoTrack && localStream) {
+        try {
+          videoSenderRef.current = pc.addTrack(videoTrack, localStream);
+        } catch {
+          // Ignore duplicate track
+        }
+      }
+    };
+
+    void syncLocalTrack();
+  }, [localStream, callerRole, emitSignal, patchDiag]);
 
   const clearTimers = useCallback(() => {
     if (iceRestartTimerRef.current !== null) {
@@ -353,14 +389,18 @@ export function useWebRtcPeer({
         connectionState: pc.connectionState,
       });
 
-      // Attach local video track or create a bidirectional video transceiver
-      const currentStream = localStreamRef.current;
-      const localVideoTrack = currentStream?.getVideoTracks()[0] ?? null;
-      if (localVideoTrack && currentStream) {
-        videoSenderRef.current = pc.addTrack(localVideoTrack, currentStream);
-      } else {
-        const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
-        videoSenderRef.current = transceiver.sender;
+      // Only Creator adds the initial video track/transceiver before creating the offer.
+      // Guest binds its local track onto the transceiver created by setRemoteDescription(offer)
+      // with direction = 'sendrecv' so the answer NEVER negotiates as 'recvonly'.
+      if (isCreator) {
+        const currentStream = localStreamRef.current;
+        const localVideoTrack = currentStream?.getVideoTracks()[0] ?? null;
+        if (localVideoTrack && currentStream) {
+          videoSenderRef.current = pc.addTrack(localVideoTrack, currentStream);
+        } else {
+          const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+          videoSenderRef.current = transceiver.sender;
+        }
       }
 
       const flushPendingCandidates = async () => {
@@ -487,9 +527,34 @@ export function useWebRtcPeer({
             await pc.setRemoteDescription({ type: 'offer', sdp });
             await flushPendingCandidates();
 
+            // Bind guest's local video track directly onto the offer's video transceiver
+            // and force direction = 'sendrecv' so the answer ALWAYS sends guest video to creator.
+            const videoTransceiver = pc
+              .getTransceivers()
+              .find(
+                (t) =>
+                  t.receiver.track?.kind === 'video' ||
+                  t.sender.track?.kind === 'video'
+              );
+            const guestVideoTrack =
+              localStreamRef.current?.getVideoTracks()[0] ?? null;
+
+            if (videoTransceiver) {
+              videoTransceiver.direction = 'sendrecv';
+              videoSenderRef.current = videoTransceiver.sender;
+              if (guestVideoTrack) {
+                await videoTransceiver.sender.replaceTrack(guestVideoTrack);
+              }
+            } else if (guestVideoTrack && localStreamRef.current) {
+              videoSenderRef.current = pc.addTrack(
+                guestVideoTrack,
+                localStreamRef.current
+              );
+            }
+
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
-            bumpDiag('answersSent', 'Answer sent');
+            bumpDiag('answersSent', 'Answer sent (sendrecv)');
             if (pc.localDescription) {
               await emitSignal('answer', {
                 type: pc.localDescription.type,
