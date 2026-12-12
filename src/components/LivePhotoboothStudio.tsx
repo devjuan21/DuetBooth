@@ -456,8 +456,16 @@ export function LivePhotoboothStudio({
     creatorPhotos.some((p) => p.photo_order === selectedSlot) &&
     guestPhotos.some((p) => p.photo_order === selectedSlot);
 
+  const isPeerDisconnected =
+    bothJoined && (peerDisconnected || webrtcPhase === 'disconnected');
+  const hasLiveRemoteVideo =
+    Boolean(remoteStream && remoteStream.getVideoTracks().length > 0) &&
+    !isPeerDisconnected &&
+    webrtcPhase !== 'failed';
+
   const webrtcBadgeLabel = (() => {
     if (!bothJoined) return 'Waiting for friend';
+    if (isPeerDisconnected) return 'Camera disconnected';
     switch (webrtcPhase) {
       case 'connected':
         return 'P2P Video Live';
@@ -466,9 +474,7 @@ export function LivePhotoboothStudio({
       case 'reconnecting':
         return 'Reconnecting Video…';
       case 'failed':
-        return 'Video Connection Failed';
-      case 'disconnected':
-        return 'Peer Video Disconnected';
+        return 'Connection Failed';
       default:
         return 'Preparing Video…';
     }
@@ -510,29 +516,6 @@ export function LivePhotoboothStudio({
           </span>
         </div>
       </div>
-
-      {/* Peer Disconnection Banner */}
-      {bothJoined && peerDisconnected && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-[var(--color-ink)]"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-            <span>
-              <strong>{remoteParticipant?.display_name ?? 'Your friend'}</strong> lost connection. Waiting for them to reconnect…
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={reconnectWebRtc}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3.5 text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Retry Video</span>
-          </button>
-        </div>
-      )}
 
       {/* Dual Live Camera Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -706,8 +689,10 @@ export function LivePhotoboothStudio({
             <div className="flex items-center gap-2">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  webrtcPhase === 'connected'
+                  hasLiveRemoteVideo && webrtcPhase === 'connected'
                     ? 'bg-emerald-600'
+                    : isPeerDisconnected
+                    ? 'bg-zinc-500'
                     : bothJoined && peerOnline
                     ? 'bg-amber-500'
                     : 'bg-zinc-400'
@@ -806,16 +791,11 @@ export function LivePhotoboothStudio({
                   playsInline
                   muted
                   className={`h-full w-full -scale-x-100 object-cover transition-opacity duration-200 ${
-                    remoteStream &&
-                    remoteStream.getVideoTracks().length > 0 &&
-                    webrtcPhase !== 'failed' &&
-                    webrtcPhase !== 'disconnected'
-                      ? 'opacity-100'
-                      : 'opacity-20'
+                    hasLiveRemoteVideo ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
 
-                {remotePlayBlocked && remoteStream && (
+                {remotePlayBlocked && hasLiveRemoteVideo && (
                   <div className="absolute inset-0 flex items-center justify-center bg-black/60">
                     <button
                       type="button"
@@ -828,32 +808,62 @@ export function LivePhotoboothStudio({
                   </div>
                 )}
 
-                {(!remoteStream ||
-                  remoteStream.getVideoTracks().length === 0 ||
-                  webrtcPhase === 'failed' ||
-                  webrtcPhase === 'disconnected') && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-zinc-950/80 p-5 text-center text-white">
-                    {webrtcPhase === 'failed' || webrtcPhase === 'disconnected' ? (
-                      <WifiOff className="h-7 w-7 text-amber-400" aria-hidden="true" />
-                    ) : (
-                      <RefreshCw
-                        className="h-6 w-6 animate-spin text-zinc-300"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <p className="text-sm font-medium">{webrtcBadgeLabel}</p>
-                    <p className="max-w-xs text-xs leading-relaxed text-zinc-300">
-                      {webrtcError
-                        ? webrtcError
-                        : `${remoteParticipant?.display_name ?? 'Your friend'} is in the booth. Synced photo capture works even while peer video connects.`}
+                {isPeerDisconnected && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950 p-6 text-center"
+                  >
+                    <VideoOff
+                      className="h-8 w-8 text-zinc-400"
+                      aria-hidden="true"
+                    />
+                    <p className="mt-3 text-sm font-medium text-zinc-100">
+                      Camera disconnected
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Waiting for reconnection…
                     </p>
                     <button
                       type="button"
                       onClick={reconnectWebRtc}
-                      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-medium text-zinc-950"
+                      className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-500 hover:text-white"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Reconnect Video</span>
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reconnect</span>
+                    </button>
+                  </div>
+                )}
+
+                {!isPeerDisconnected && !hasLiveRemoteVideo && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950 p-6 text-center">
+                    {webrtcPhase === 'failed' ? (
+                      <WifiOff className="h-7 w-7 text-zinc-400" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw
+                        className="h-6 w-6 animate-spin text-zinc-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <p className="mt-3 text-sm font-medium text-zinc-100">
+                      {webrtcPhase === 'failed'
+                        ? 'Connection failed'
+                        : webrtcPhase === 'reconnecting'
+                        ? 'Reconnecting…'
+                        : 'Connecting video…'}
+                    </p>
+                    {webrtcError && (
+                      <p className="mt-1 max-w-xs text-xs leading-relaxed text-zinc-400">
+                        {webrtcError}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={reconnectWebRtc}
+                      className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-500 hover:text-white"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reconnect</span>
                     </button>
                   </div>
                 )}
@@ -869,27 +879,38 @@ export function LivePhotoboothStudio({
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-hairline)] px-4 py-2.5">
                 <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  <span>
-                    {remoteParticipant?.camera_ready
-                      ? 'Camera ready'
-                      : 'Preparing camera…'}
-                  </span>
+                  {isPeerDisconnected ? (
+                    <>
+                      <VideoOff className="h-3.5 w-3.5 text-[var(--color-ink-muted)]" aria-hidden="true" />
+                      <span>Offline</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>
+                        {remoteParticipant?.camera_ready
+                          ? 'Camera ready'
+                          : 'Preparing camera…'}
+                      </span>
+                    </>
+                  )}
                 </span>
                 <div className="flex items-center gap-2">
                   {!hasTurnConfigured && webrtcPhase === 'failed' && (
-                    <span className="font-mono text-[10px] text-amber-600">
+                    <span className="font-mono text-[10px] text-[var(--color-ink-muted)]">
                       STUN-only mode
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={reconnectWebRtc}
-                    className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3 text-[11px] font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
-                  >
-                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                    <span>Reconnect</span>
-                  </button>
+                  {hasLiveRemoteVideo && (
+                    <button
+                      type="button"
+                      onClick={reconnectWebRtc}
+                      className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3 text-[11px] font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reconnect</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </>
