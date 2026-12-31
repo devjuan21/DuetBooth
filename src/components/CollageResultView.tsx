@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   AlignCenter,
   AlignLeft,
   AlignRight,
@@ -15,6 +16,13 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { composeCollaborativeCollage } from '../lib/collageComposer';
+import {
+  isIosDevice,
+  prepareExportBlob,
+  savePhotoMobileSafe,
+  sharePhotoMobileSafe,
+  type ExportFormat,
+} from '../lib/mobileDownload';
 import { getSessionEditingCapabilities } from '../templates/heartLayout';
 import { getPhotoLayoutById } from '../templates/photoLayouts';
 import {
@@ -169,6 +177,11 @@ export function CollageResultView({
   const [frameBoxes, setFrameBoxes] = useState<ComposedFrameBox[]>([]);
   const [isComposing, setIsComposing] = useState(true);
   const [composeError, setComposeError] = useState<string | null>(null);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
+  const [isExporting, setIsExporting] = useState(false);
+  const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [showIosSaveTip, setShowIosSaveTip] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   const trayPhotos = useMemo<TrayPhotoItem[]>(() => {
@@ -464,46 +477,93 @@ export function CollageResultView({
     isLocalSession,
   ]);
 
-  const handleDownload = () => {
-    if (!collageBlob) return;
-    const url = URL.createObjectURL(collageBlob);
-    const link = document.createElement('a');
+  const buildFilename = (format: ExportFormat) => {
     const safeNames = `${creator?.display_name ?? 'duet'}-${guest?.display_name ?? 'booth'}`
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
-    link.href = url;
-    link.download = `duetbooth-${safeNames}-${selectedTemplateId}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const ext = format === 'jpeg' ? 'jpg' : 'png';
+    return `duetbooth-${safeNames}-${selectedTemplateId}.${ext}`;
   };
 
-  const handleShare = async () => {
-    if (!collageBlob) return;
-    const file = new File([collageBlob], 'duetbooth-strip.png', {
-      type: 'image/png',
-    });
-
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({
-          title: `${creator?.display_name} & ${guest?.display_name} — DuetBooth`,
-          text: 'Our collaborative photobooth strip from DuetBooth.',
-          files: [file],
-        });
-        return;
-      } catch (err) {
-        if ((err as DOMException)?.name === 'AbortError') return;
-      }
-    }
-
+  const handleSavePhoto = async () => {
+    if (isComposing || isExporting || (!collageBlob && !collageDataUrl)) return;
+    setIsExporting(true);
+    setDownloadError(null);
+    setDownloadFeedback(null);
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      setShareFeedback('Link copied');
-      window.setTimeout(() => setShareFeedback(null), 2500);
-    } catch {
-      handleDownload();
+      const exportBlob = await prepareExportBlob(
+        collageBlob,
+        collageDataUrl,
+        exportFormat
+      );
+      const filename = buildFilename(exportFormat);
+      const title = `${creator?.display_name ?? 'DuetBooth'} & ${
+        guest?.display_name ?? 'Friend'
+      } — DuetBooth`;
+      const outcome = await savePhotoMobileSafe(exportBlob, filename, title);
+
+      if (!outcome.ok) {
+        setDownloadError(outcome.error);
+        return;
+      }
+
+      if (outcome.method === 'download') {
+        setDownloadFeedback('Download started');
+        window.setTimeout(() => setDownloadFeedback(null), 3000);
+      } else if (outcome.method === 'ios-fallback') {
+        setShowIosSaveTip(true);
+      } else if (outcome.method === 'share-sheet') {
+        setShowIosSaveTip(true);
+      }
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save photo. Please try again.'
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleSharePhoto = async () => {
+    if (isComposing || isExporting || (!collageBlob && !collageDataUrl)) return;
+    setIsExporting(true);
+    setDownloadError(null);
+    try {
+      const exportBlob = await prepareExportBlob(
+        collageBlob,
+        collageDataUrl,
+        exportFormat
+      );
+      const filename = buildFilename(exportFormat);
+      const title = `${creator?.display_name ?? 'DuetBooth'} & ${
+        guest?.display_name ?? 'Friend'
+      } — DuetBooth`;
+      const outcome = await sharePhotoMobileSafe(
+        exportBlob,
+        filename,
+        title,
+        'Our collaborative photobooth strip from DuetBooth.'
+      );
+
+      if (!outcome.ok) {
+        setDownloadError(outcome.error);
+        return;
+      }
+
+      if (outcome.method === 'clipboard') {
+        setShareFeedback('Link copied');
+        window.setTimeout(() => setShareFeedback(null), 2500);
+      }
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to share photo. Please try again.'
+      );
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -1202,54 +1262,129 @@ export function CollageResultView({
 
           {/* STEP 6 — FINAL COLLAGE */}
           {stage === 'result' && (
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-3">
+              {/* Format Toggle: High-Quality PNG or Smaller JPEG */}
+              <div>
+                <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
+                  Export Format
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'png', label: 'PNG · High Quality' },
+                      { id: 'jpeg', label: 'JPEG · Smaller File' },
+                    ] as { id: ExportFormat; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setExportFormat(opt.id);
+                        setDownloadError(null);
+                      }}
+                      className={`h-9 border text-xs font-medium transition-colors ${
+                        exportFormat === opt.id
+                          ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-linen)]'
+                          : 'border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Primary Mobile-Friendly Save & Share Actions */}
               <button
                 type="button"
-                onClick={handleDownload}
-                disabled={!collageBlob || isComposing}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                onClick={() => void handleSavePhoto()}
+                disabled={(!collageBlob && !collageDataUrl) || isComposing || isExporting}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-5 text-sm font-medium text-[var(--color-linen)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                <Download className="h-4 w-4" />
-                Download PNG
+                {downloadFeedback ? (
+                  <>
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    <span>{downloadFeedback}</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>{isExporting ? 'Preparing Photo…' : 'Save Photo'}</span>
+                  </>
+                )}
               </button>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleShare()}
-                  disabled={!collageBlob || isComposing}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-[var(--color-ink)] px-3 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)] disabled:opacity-40"
-                >
-                  {shareFeedback ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" />
-                      <span>{shareFeedback}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="h-3.5 w-3.5" />
-                      <span>Share</span>
-                    </>
-                  )}
-                </button>
+              <button
+                type="button"
+                onClick={() => void handleSharePhoto()}
+                disabled={(!collageBlob && !collageDataUrl) || isComposing || isExporting}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full border border-[var(--color-ink)] bg-[var(--color-surface)] px-5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-stone-warm)] disabled:opacity-40"
+              >
+                {shareFeedback ? (
+                  <>
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                    <span>{shareFeedback}</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Share Photo</span>
+                  </>
+                )}
+              </button>
 
+              {/* iOS Save-to-Photos Fallback Guidance */}
+              {(showIosSaveTip || isIosDevice()) && collageDataUrl && (
+                <div className="border border-[var(--color-hairline)] bg-[var(--color-surface)] p-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
+                  <p className="font-medium text-[var(--color-ink)]">
+                    Tip for iPhone &amp; iPad:
+                  </p>
+                  <p className="mt-0.5">
+                    Tap <strong>Save Photo</strong> and choose{' '}
+                    <strong>Save Image</strong> in the Share Sheet, or press and
+                    hold the finished photo preview to save directly to Photos.
+                  </p>
+                </div>
+              )}
+
+              {/* Export Error with Safe Retry */}
+              {downloadError && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-2 border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--color-danger-text)]"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{downloadError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSavePhoto()}
+                    className="shrink-0 font-semibold underline"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => onStageChange?.('template')}
                   className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-[var(--color-hairline)] px-3 text-xs font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-ink)]"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Edit Design</span>
                 </button>
-              </div>
 
-              <Link
-                to="/create"
-                className="mt-1 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--color-hairline)] px-3 text-xs font-medium text-[var(--color-ink-muted)] transition-colors hover:border-[var(--color-ink)] hover:text-[var(--color-ink)]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Create Another Photobooth</span>
-              </Link>
+                <Link
+                  to="/create"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-[var(--color-hairline)] px-3 text-xs font-medium text-[var(--color-ink-muted)] transition-colors hover:border-[var(--color-ink)] hover:text-[var(--color-ink)]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>New Booth</span>
+                </Link>
+              </div>
             </div>
           )}
         </aside>
